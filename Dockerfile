@@ -1,9 +1,17 @@
 # PeakCut: one image with the web server, the clip pipeline and ffmpeg.
 FROM python:3.11-slim
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates bzip2 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
- && rm -rf /var/lib/apt/lists/*
+ARG PEAKCUT_INTEL_QSV=0
+RUN set -eu; \
+    if [ "$PEAKCUT_INTEL_QSV" = "1" ]; then \
+        sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ffmpeg ca-certificates bzip2 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji; \
+    if [ "$PEAKCUT_INTEL_QSV" = "1" ]; then \
+        apt-get install -y --no-install-recommends intel-media-va-driver-non-free libmfx-gen1.2; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 # yt-dlp needs a JavaScript runtime for YouTube
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 

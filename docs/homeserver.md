@@ -42,6 +42,40 @@ The user panel shows AI calls and token usage, bytes stored, active recordings, 
 
 Public paths are limited to authentication entry points, legal pages, static branding/assets, health, and publishing callbacks. Media delivery to external platforms uses signed, time-limited URLs, and Meta webhooks validate platform signatures. The public health endpoint reports availability. The loopback health check can also report active work for maintenance decisions.
 
+## Intel Quick Sync for clip encoding
+
+On an Intel Linux staging host, add `deploy/docker-compose.qsv.yml` to the existing Compose file list. The
+overlay builds the image with Intel's iHD media driver and Quick Sync runtime. It exposes one render node to
+the app. The recorder uses the same image and retains its existing profile. Whisper transcription uses the
+existing ASR provider.
+
+The default host device is `/dev/dri/renderD128`. If the Intel render node has a different name, set
+`PEAKCUT_QSV_RENDER_DEVICE` in the staging environment. Confirm the node exists before starting the app with
+the overlay. Use the base Compose files on a host without an Intel render node.
+
+From an isolated staging checkout with its own `.env`, validate and build the configuration:
+
+```sh
+export PEAKCUT_QSV_IMAGE=peakcut-app:qsv-staging
+docker compose -p peakcut-qsv-staging -f docker-compose.yml -f deploy/docker-compose.qsv.yml config --quiet
+docker compose -p peakcut-qsv-staging -f docker-compose.yml -f deploy/docker-compose.qsv.yml build app
+```
+
+Include any staging resource overrides before the Quick Sync overlay in both commands. Run a synthetic encode to
+check the hardware before starting PeakCut or attaching its data volumes:
+
+```sh
+docker run --rm --network none \
+  --device "${PEAKCUT_QSV_RENDER_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128" \
+  -e LIBVA_DRIVER_NAME=iHD --entrypoint ffmpeg "$PEAKCUT_QSV_IMAGE" \
+  -v error -f lavfi -i testsrc2=size=320x180:rate=15:duration=2 \
+  -pix_fmt nv12 -c:v h264_qsv -global_quality 23 -preset fast -f null -
+```
+
+After deployment to staging, render a clip with subtitles while recording. PeakCut tries `h264_qsv` first
+and falls back to `libx264` if the encoder fails. Test this alongside Indonesian transcription to measure
+the total CPU load before rollout.
+
 ## Indonesian speech recognition
 
 Under **Settings → Speech models**, add **Indonesian**, then select **Indonesian** as the spoken language when adding
