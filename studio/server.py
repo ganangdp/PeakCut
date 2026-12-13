@@ -1445,8 +1445,8 @@ def clips_zip(ids: str = ""):
 
 
 @app.delete("/api/creators/{cid}")
-def delete_creator(request: Request, cid: str, keep_videos: int = 0):
-    if request.state.agent_token and keep_videos != 1:
+def delete_creator(cid: str, keep_videos: int = 0, request: Request = None):
+    if request and request.state.agent_token and keep_videos != 1:
         raise HTTPException(403, "Agent tokens must keep the creator's videos and clips.")
     _throttle("cdel:" + ctx.uid(), 30, 600)
     try:
@@ -2158,6 +2158,8 @@ def _agent_needs(request: Request, scope: str):
 
 
 def _creator_agent_fields(request: Request, body: dict):
+    if not request or not request.state.agent_token:
+        return
     if "auto_watch" in body:
         _agent_needs(request, "recordings:write")
     if body.keys() & {"autopost", "accounts", "post_min_score", "post_gap_min", "daily_cap",
@@ -2171,7 +2173,7 @@ def list_creators():
 
 
 @app.post("/api/creators")
-def new_creator(request: Request, body: dict = Body(...)):
+def new_creator(body: dict = Body(...), request: Request = None):
     _creator_agent_fields(request, body)
     _channel_ok(body)
     if len(creators.all_creators()) >= config.MAX_CREATORS:
@@ -2186,7 +2188,7 @@ def new_creator(request: Request, body: dict = Body(...)):
 
 
 @app.put("/api/creators/{cid}")
-def edit_creator(request: Request, cid: str, body: dict = Body(...)):
+def edit_creator(cid: str, body: dict = Body(...), request: Request = None):
     _creator_agent_fields(request, body)
     _throttle("cedit:" + ctx.uid(), 60, 600)
     _channel_ok(body)
@@ -2419,8 +2421,8 @@ def get_settings():
 
 
 @app.put("/api/settings")
-def put_settings(request: Request, body: dict = Body(...)):
-    if request.state.agent_token:
+def put_settings(body: dict = Body(...), request: Request = None):
+    if request and request.state.agent_token:
         if body.keys() - {"paused", "day_limit", "digest_hour"}:
             raise HTTPException(403, "Agent tokens can change only paused, day_limit and digest_hour.")
         if body.keys() & {"paused", "day_limit"}:

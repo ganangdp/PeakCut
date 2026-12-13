@@ -45,4 +45,5 @@ jobs:
           python tests/test_local.py
           python tests/test_admin_users.py
           python tests/test_updates.py
+          python tests/test_captions.py
           python tests/test_schedule.py
