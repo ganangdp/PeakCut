@@ -22,7 +22,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_FETCH_MODEL="0"
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from studio import brain, config, creators, db, fetch_model, jobs, live, server, transcribe  # noqa: E402
+from studio import brain, config, creators, db, fetch_model, jobs, live, server, tools, transcribe  # noqa: E402
 
 db.init()
 fails = []
@@ -180,8 +180,8 @@ with (patch.object(fetch_model, "_WHISPER_FILES", fixture),
     recognizer = Mock()
     rec = recognizer.from_whisper.return_value
     rec.create_stream.return_value.result = SimpleNamespace(
-        tokens=[" Sel", "amat", " datang", " di", " Pek", "Cut", "."],
-        timestamps=[0.1, 0.2, 0.4, 0.7, 0.8, 0.9, 0.94],
+        tokens=[" Sel", "amat", " datang", " di", " Pek", "Cut", ",", " ya", "."],
+        timestamps=[0.1, 0.2, 0.4, 0.7, 0.8, 0.9, 0.94, 2.08, 2.12],
     )
     with patch.object(transcribe, "_sherpa", return_value=SimpleNamespace(OfflineRecognizer=recognizer)), \
          patch.object(transcribe, "REMOTE", ""):
@@ -192,7 +192,8 @@ with (patch.object(fetch_model, "_WHISPER_FILES", fixture),
                Path(kwargs["decoder"]).name, recognizer.from_transducer.called),
               ("id", "transcribe", True, transcribe.PROVIDER, "decoder.onnx", False))
         check("Whisper subwords form time-aligned Indonesian captions", [(w["w"], w["s"]) for w in heard],
-              [("Selamat", 0.1), ("datang", 0.4), ("di", 0.7), ("PekCut.", 0.8)])
+              [("Selamat", 0.1), ("datang", 0.4), ("di", 0.7), ("PekCut,", 0.8), ("ya.", 1.99)])
+        check("Whisper padding and caption duration stay inside the audio", heard[-1]["e"], 2.0)
     with patch.object(transcribe, "COPIES", 4):
         check("Whisper stays at one copy and the other models keep their configured limit",
               (transcribe._copy_limit("id"), transcribe._copy_limit("en"), transcribe._copy_limit("ar")), (1, 4, 4))
@@ -209,15 +210,19 @@ r = c.post("/api/creators", json={"name": "Arabic speaker"}, headers=ORIGIN)
 cid = r.json()["id"]
 c.put(f"/api/creators/{cid}", json={"lang": "ar"}, headers=ORIGIN)
 from studio import auth, ctx  # noqa: E402
-with ctx.as_user(auth.local_user().id):
+with (ctx.as_user(auth.local_user().id), patch.object(tools, "missing", return_value=[]),
+      patch.object(transcribe, "REMOTE", ""), patch.object(live.Session, "start")):
     cr = creators.get(cid)
     check("the creator's language is kept", cr.get("lang"), "ar")
-    try:
-        live.start_session(cr, "https://www.twitch.tv/someone")
-        said = ""
-    except ValueError as e:
-        said = str(e)
-    check("recording an Arabic creator without the model says what to do", "Speech models" in said, True)
+    for lang, label in (("ar", "Arabic"), ("id", "Indonesian")):
+        cr = creators.update(cid, {"lang": lang})
+        try:
+            live.start_session(cr, "https://www.twitch.tv/someone")
+            said = ""
+        except ValueError as e:
+            said = str(e)
+        check(f"recording a creator without the {label} model points to Speech models",
+              label in said and "Speech models" in said, True)
 
 # ---- Arabic words
 tokens = ["▁ال", "ك", "ت", "ا", "بُ", "▁جـ", "ميل", "،", "▁ok"]

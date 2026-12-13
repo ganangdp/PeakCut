@@ -261,10 +261,14 @@ BATCH = int(os.environ.get("PEAKCUT_ASR_BATCH", "1"))   # pieces decoded togethe
 ARABIC_MARKS = re.compile(r"[ً-ْٰـ]")    # vowel marks and the stretching line (tatweel)
 
 
-def _words(tokens, timestamps, a: int, b: int) -> list:
+def _words(tokens, timestamps, a: int, b: int, clip_to_audio: bool = False) -> list:
     out = []
     tokens = [ARABIC_MARKS.sub("", t) for t in tokens]       # Arabic captions read as people type them: no vowel marks
     off, seg_end = a / 16000.0, b / 16000.0
+    if clip_to_audio:
+        # Whisper aligns against a padded chunk. Keep word starts inside the actual audio.
+        latest = max(0.0, seg_end - off - 0.01)
+        timestamps = [max(0.0, min(t, latest)) for t in timestamps]
     cur, gap = None, False
     for tok, t in zip(tokens, timestamps):
         new_word = tok.startswith((" ", "▁")) or gap
@@ -379,7 +383,7 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
                     raise
                 continue
             time.sleep(0.02)
-        out = [_words(tok, ts, a, b) for (a, b, _), (tok, ts) in zip(group, got)]
+        out = [_words(tok, ts, a, b, clip_to_audio=lang == "id") for (a, b, _), (tok, ts) in zip(group, got)]
         done[0] += 1
         if on_progress:
             on_progress(done[0] / len(groups))
@@ -401,7 +405,8 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
                     continue  # the model sometimes says the same word twice at the same moment
                 words.append(w)
     # A word lasts until the next one starts, capped so pauses stay pauses.
+    end = round(len(audio) / 16000, 2) if lang == "id" else float("inf")
     for i, w in enumerate(words):
         nxt = words[i + 1]["s"] if i + 1 < len(words) else w["e"] + 0.4
-        w["e"] = round(max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6))), 2)
+        w["e"] = round(min(end, max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6)))), 2)
     return words
