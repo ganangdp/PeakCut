@@ -42,6 +42,19 @@ The user panel shows AI calls and token usage, bytes stored, active recordings, 
 
 Public paths are limited to authentication entry points, legal pages, static branding/assets, health, and publishing callbacks. Media delivery to external platforms uses signed, time-limited URLs, and Meta webhooks validate platform signatures. The public health endpoint reports availability. The loopback health check can also report active work for maintenance decisions.
 
+## Indonesian speech recognition
+
+Under **Settings → Speech models**, add **Indonesian**, then select **Indonesian** as the spoken language when adding
+a video or in a creator's setup. The CLI equivalent is `python -m studio.fetch_model id`. The download is about 970 MB
+and uses Whisper Small multilingual with a timestamp-enabled decoder. PeakCut verifies each file before installing it.
+English remains the default. Each ASR process loads at most one copy of Whisper Small. The export is pinned to one revision of the
+[FrameShift Whisper Small ONNX model](https://huggingface.co/Gaurox/frameshift-models/tree/2f9e84fbce8d803bdac0b152a143604810ecdd4d/whisper-small-onnx).
+
+On a separate ASR worker, add `id` to `PEAKCUT_ASR_LANGS` and pre-download the model inside that worker
+(`docker compose -f deploy/gpu/docker-compose.yml exec asr python -m studio.fetch_model id`). Keep the model on the main
+instance for local fallback. Measure transcription speed, subtitle sync, memory and concurrent recording on staging
+before rolling out Indonesian for live workflows.
+
 ## Verification
 
 Run `python tests/run.py` for the upstream regression suite plus private-access coverage. Run `python tests/test_private_access.py` for the isolated security suite. The GitHub workflow exercises the security suite against SQLite and PostgreSQL and runs upstream authentication, admin, updater and scheduler regressions.

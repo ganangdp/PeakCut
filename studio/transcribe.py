@@ -173,6 +173,12 @@ def _new(lang: str = fetch_model.DEFAULT):
     # someone asks for them; here we only wait for a download already running.
     fetch_model.ensure(lang, start=lang == fetch_model.DEFAULT)
     d = fetch_model.folder(lang)
+    if lang == "id":
+        return sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=str(d / "encoder.onnx"), decoder=str(d / "decoder.onnx"),
+            tokens=str(d / "tokens.txt"), language=lang, task="transcribe", num_threads=THREADS,
+            provider=PROVIDER, enable_token_timestamps=True,
+        )
     return sherpa_onnx.OfflineRecognizer.from_transducer(
         **_model_files(d),
         tokens=str(d / "tokens.txt"),
@@ -185,6 +191,11 @@ def _new(lang: str = fetch_model.DEFAULT):
     )
 
 
+def _copy_limit(lang: str) -> int:
+    # The timestamp-enabled Whisper Small export is full precision and uses more memory per copy.
+    return 1 if lang == "id" else COPIES
+
+
 def _take(lang: str = fetch_model.DEFAULT, wait: bool = True):
     """A free copy of the language's model: one that is idle, a new one while there is room for more, else wait for
     one (or, with wait=False, None)."""
@@ -194,7 +205,7 @@ def _take(lang: str = fetch_model.DEFAULT, wait: bool = True):
     except queue.Empty:
         pass
     with _lock:
-        make = p.made < COPIES
+        make = p.made < _copy_limit(lang)
         if make:
             p.made += 1
     if make:
@@ -376,7 +387,7 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
 
     # Pieces are independent, so they go to every copy of the model that is free: a video alone on the server
     # uses all of it, and several videos share it piece by piece. The words come back in order.
-    workers = REMOTE_PARALLEL if remote else COPIES
+    workers = REMOTE_PARALLEL if remote else _copy_limit(lang)
     if workers > 1 and len(groups) > 1:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(min(workers, len(groups)), thread_name_prefix="asr") as ex:

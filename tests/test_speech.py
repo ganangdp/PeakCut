@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-speech-")
 os.environ.pop("PEAKCUT_MODELS", None)          # models are made and removed: only ever inside this test's folder
@@ -51,7 +53,7 @@ def archive(name):
     return out.getvalue()
 
 
-ARCHIVES = {k: archive(m[1]) for k, m in fetch_model.MODELS.items()}
+ARCHIVES = {k: archive(fetch_model.MODELS[k][1]) for k in ("en", "ar")}
 tampered = set()      # languages whose download is swapped for a different file
 
 
@@ -68,7 +70,7 @@ def fake_open(url, timeout=None, context=None):
 
 
 # ---- the list of models, and where Arabic comes from
-check("English and Arabic are known", sorted(fetch_model.MODELS), ["ar", "en"])
+check("English, Arabic and Indonesian are known", sorted(fetch_model.MODELS), ["ar", "en", "id"])
 check("Arabic is downloaded from its own address, not English's", fetch_model.MODELS["ar"][2] != fetch_model.MODELS["en"][2], True)
 check("Arabic's address names one fixed version of the file, not the latest",
       fetch_model.MODELS["ar"][2], lambda u: "/resolve/main/" not in u and re.search(r"/resolve/[0-9a-f]{40}/", u))
@@ -101,8 +103,8 @@ check("...and so does loading the model for transcribing", ("Speech models" in s
 
 # ---- the routes: list, download, remove
 r = c.get("/api/speech").json()["models"]
-check("the page lists both languages with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
-      [("en", "missing", True), ("ar", "missing", True)])
+check("the page lists all spoken languages with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
+      [("en", "missing", True), ("ar", "missing", True), ("id", "missing", True)])
 check("an unknown language is refused", c.post("/api/speech/xx", headers=ORIGIN).status_code, 400)
 check("another website cannot start a download", c.post("/api/speech/ar", headers={"Origin": "https://evil.example"}).status_code, 403)
 check("...and nothing was downloaded", downloads, [])
@@ -136,6 +138,66 @@ transcribe._pool("ar").made += 1                  # pretend a video is transcrib
 check("a model in use is not removed", (c.delete("/api/speech/ar", headers=ORIGIN).status_code, fetch_model.ready("ar")), (409, True))
 transcribe._pool("ar").made -= 1
 check("Arabic can be removed when nothing uses it", (c.delete("/api/speech/ar", headers=ORIGIN).status_code, fetch_model.folder("ar").exists()), (200, False))
+
+# ---- Indonesia uses a timestamp-enabled Whisper decoder and individually verified files.
+manifest = fetch_model._WHISPER_FILES
+check("the Whisper artifacts are pinned to a revision and have fingerprints",
+      bool(re.search(r"/resolve/[a-f0-9]{40}/", fetch_model.MODELS["id"][2]))
+      and all(re.fullmatch(r"[a-f0-9]{64}", digest) for _, _, _, digest in manifest), True)
+pieces = {name: name.encode() for name, _, _, _ in manifest}
+fixture = tuple((name, local, len(pieces[name]), hashlib.sha256(pieces[name]).hexdigest())
+                for name, local, _, _ in manifest)
+changed = {"remote": fixture[1][0]}
+
+
+def whisper_open(url, **kwargs):
+    name = url.rpartition("/")[2]
+    return Answer(b"x" * len(pieces[name]) if name == changed["remote"] else pieces[name])
+
+
+with (patch.object(fetch_model, "_WHISPER_FILES", fixture),
+      patch.object(fetch_model.urllib.request, "urlopen", side_effect=whisper_open) as opened):
+    try:
+        fetch_model.ensure("id")
+        said = ""
+    except RuntimeError as e:
+        said = str(e)
+    check("a bad Whisper decoder fingerprint leaves no partial install",
+          ("SHA-256" in said, fetch_model.ready("id"), list(config.MODELS_DIR.iterdir())), (True, False, []))
+    changed["remote"] = None
+    check("the admin can install Indonesian from Speech models", c.post("/api/speech/id", headers=ORIGIN).status_code, 200)
+    for _ in range(100):
+        if not fetch_model.state["id"]["doing"]:
+            break
+        time.sleep(0.05)
+    check("Indonesian is ready once the three verified files are installed",
+          (fetch_model.status("id"), sorted(p.name for p in fetch_model.folder("id").iterdir())),
+          ("ready", ["decoder.onnx", "encoder.onnx", "tokens.txt"]))
+    check("the model only downloads its three files on a successful retry", opened.call_count, 5)
+    check("video and streamer settings accept Indonesian speech",
+          (jobs.clean_options({"lang": "id"}), creators._clean({"lang": "id"})), ({"lang": "id"}, {"lang": "id"}))
+
+    recognizer = Mock()
+    rec = recognizer.from_whisper.return_value
+    rec.create_stream.return_value.result = SimpleNamespace(
+        tokens=[" Sel", "amat", " datang", " di", " Pek", "Cut", "."],
+        timestamps=[0.1, 0.2, 0.4, 0.7, 0.8, 0.9, 0.94],
+    )
+    with patch.object(transcribe, "_sherpa", return_value=SimpleNamespace(OfflineRecognizer=recognizer)), \
+         patch.object(transcribe, "REMOTE", ""):
+        heard = transcribe.transcribe(transcribe.np.full(16000 * 2, 1000, dtype="int16"), lang="id")
+        kwargs = recognizer.from_whisper.call_args.kwargs
+        check("Indonesian uses Whisper with token timestamps and the configured provider",
+              (kwargs["language"], kwargs["task"], kwargs["enable_token_timestamps"], kwargs["provider"],
+               Path(kwargs["decoder"]).name, recognizer.from_transducer.called),
+              ("id", "transcribe", True, transcribe.PROVIDER, "decoder.onnx", False))
+        check("Whisper subwords form time-aligned Indonesian captions", [(w["w"], w["s"]) for w in heard],
+              [("Selamat", 0.1), ("datang", 0.4), ("di", 0.7), ("PekCut.", 0.8)])
+    with patch.object(transcribe, "COPIES", 4):
+        check("Whisper stays at one copy and the other models keep their configured limit",
+              (transcribe._copy_limit("id"), transcribe._copy_limit("en"), transcribe._copy_limit("ar")), (1, 4, 4))
+    check("the admin can remove the unused Indonesian model", c.delete("/api/speech/id", headers=ORIGIN).status_code, 200)
+    check("the Indonesian model folder is removed", fetch_model.ready("id"), False)
 
 # ---- choosing the language
 check("a video can be marked as Arabic", jobs.clean_options({"lang": "ar"}), {"lang": "ar"})
