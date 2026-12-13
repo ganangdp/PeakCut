@@ -112,6 +112,36 @@ admin_log = sa.Table(                                                         # 
 )
 
 
+agent_tokens = sa.Table(
+    "agent_tokens", meta,
+    sa.Column("id", sa.String(32), primary_key=True),
+    sa.Column("token_hash", sa.String(64), nullable=False, unique=True),
+    sa.Column("user_id", sa.String(40), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+    sa.Column("name", sa.String(80), nullable=False),
+    sa.Column("role", sa.String(20), nullable=False),
+    sa.Column("scopes", sa.String(500), nullable=False),
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("expires_at", sa.Float, nullable=False),
+    sa.Column("revoked_at", sa.Float),
+)
+agent_audit = sa.Table(
+    "agent_audit", meta,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("t", sa.Float, nullable=False),
+    sa.Column("token_id", sa.String(32), nullable=False, index=True),
+    sa.Column("user_id", sa.String(40), nullable=False),
+    sa.Column("method", sa.String(10), nullable=False),
+    sa.Column("route", sa.String(150), nullable=False),
+    sa.Column("status", sa.Integer, nullable=False),
+)
+
+
+def lock_writes(c):
+    """Reserve SQLite's writer lock before reading data that will be changed."""
+    if _SQLITE:
+        c.execute(sa.text("BEGIN IMMEDIATE"))
+
+
 def init():
     meta.create_all(engine)
 

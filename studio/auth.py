@@ -20,9 +20,14 @@ _SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}
 _states: dict = {}            # one-time values for the Google redirect: state -> (created, next path)
 _attempts = collections.defaultdict(collections.deque)
 _lock = threading.Lock()
+_attempts_swept = 0.0
 
 
 class AuthError(ValueError):
+    pass
+
+
+class RateLimited(AuthError):
     pass
 
 
@@ -56,16 +61,23 @@ def _check_password_rules(password: str):
 # ---------------------------------------------------------------- rate limiting (per address and per email)
 def throttle(key: str, limit: int, window: int):
     """Raise if `key` has been used more than `limit` times in the last `window` seconds."""
-    now, key = time.time(), key[:200]
+    global _attempts_swept
+    now = time.monotonic()
+    key = key, window
     with _lock:
-        if len(_attempts) > 20000:     # never let the store of attempts grow without limit
-            for k in [k for k, v in _attempts.items() if not v or v[-1] < now - 3600]:
-                del _attempts[k]
+        if now - _attempts_swept >= 60:
+            for old, attempts in list(_attempts.items()):
+                if not attempts or attempts[-1] <= now - old[1]:
+                    del _attempts[old]
+            _attempts_swept = now
+        msg = "Too many attempts. Wait a few minutes and try again."
+        if key not in _attempts and len(_attempts) >= 20000:
+            raise RateLimited(msg)
         q = _attempts[key]
-        while q and q[0] < now - window:
+        while q and q[0] <= now - window:
             q.popleft()
         if len(q) >= limit:
-            raise AuthError("Too many attempts. Wait a few minutes and try again.")
+            raise RateLimited(msg)
         q.append(now)
 
 
@@ -103,6 +115,9 @@ def is_verified(uid: str) -> bool:
 
 def mark_verified(uid: str):
     with db.engine.begin() as c:
+        db.lock_writes(c)
+        if not locked_user(c, uid):
+            return
         if not c.execute(sa.select(db.email_ok.c.user_id).where(db.email_ok.c.user_id == uid)).first():
             c.execute(db.email_ok.insert().values(user_id=uid, verified_at=time.time()))
 
@@ -110,6 +125,10 @@ def mark_verified(uid: str):
 def _make_link(uid: str, purpose: str, ttl: int) -> str:
     token = secrets.token_urlsafe(32)
     with db.engine.begin() as c:
+        db.lock_writes(c)
+        user = locked_user(c, uid)
+        if not user or user.disabled:
+            raise AuthError("This account is unavailable.")
         # one live link per purpose: a new email makes the older link stop working
         c.execute(db.email_tokens.delete().where(db.email_tokens.c.user_id == uid, db.email_tokens.c.purpose == purpose))
         c.execute(db.email_tokens.delete().where(db.email_tokens.c.expires_at < time.time() - 86400))
@@ -118,31 +137,34 @@ def _make_link(uid: str, purpose: str, ttl: int) -> str:
     return token
 
 
-def _use_link(token: str, purpose: str) -> str:
-    """The account a link belongs to. Each link works once and only until it expires."""
+def _use_link(c, token: str, purpose: str) -> str:
+    """Consume one still-valid link inside the caller's transaction."""
     if not token or len(token) > 200:
         raise AuthError("That link isn't valid.")
-    with db.engine.begin() as c:
-        row = c.execute(sa.select(db.email_tokens).where(db.email_tokens.c.token_hash == _h(token),
-                                                          db.email_tokens.c.purpose == purpose)).first()
-        if not row or row.used_at:
-            raise AuthError("That link has already been used or isn't valid. Ask for a new one.")
-        if row.expires_at < time.time():
-            raise AuthError("That link has expired. Ask for a new one.")
-        c.execute(db.email_tokens.update().where(db.email_tokens.c.token_hash == row.token_hash).values(used_at=time.time()))
-    return row.user_id
+    t = db.email_tokens.c
+    now = time.time()
+    result = c.execute(db.email_tokens.update().where(t.token_hash == _h(token), t.purpose == purpose,
+                                                       t.used_at.is_(None), t.expires_at > now)
+                       .values(used_at=now).returning(t.user_id)).scalar()
+    if not result:
+        raise AuthError("That link is expired, used or invalid. Ask for a new one.")
+    return result
 
 
 def send_verify(u) -> bool:
     from . import mailer
-    link = f"{config.PUBLIC_URL}/auth/verify?t={_make_link(u.id, 'verify', 3 * 86400)}"
+    try:
+        link = f"{config.PUBLIC_URL}/auth/verify?t={_make_link(u.id, 'verify', 3 * 86400)}"
+    except AuthError:
+        return False
     return mailer.send(u.email, "Confirm your email for PeakCut", "Confirm your email",
                        "Thanks for joining PeakCut. Confirm this is your email address to start clipping.",
                        "Confirm my email", link, "The link works for 3 days. If you didn't sign up, you can ignore this email.")
 
 
 def verify_link(token: str) -> str:
-    uid = _use_link(token, "verify")
+    with db.engine.begin() as c:
+        uid = _use_link(c, token, "verify")
     mark_verified(uid)
     return uid
 
@@ -154,7 +176,10 @@ def forgot(email: str):
         u = c.execute(sa.select(db.users).where(db.users.c.email == email.strip().lower())).first()
     if not u or u.disabled:
         return
-    link = f"{config.PUBLIC_URL}/reset?t={_make_link(u.id, 'reset', 3600)}"
+    try:
+        link = f"{config.PUBLIC_URL}/reset?t={_make_link(u.id, 'reset', 3600)}"
+    except AuthError:
+        return
     mailer.send(u.email, "Reset your PeakCut password", "Reset your password",
                 "Someone asked to reset the password for this PeakCut account. If that was you, choose a new one below.",
                 "Choose a new password", link, "The link works for one hour. If you didn't ask for this, ignore this email and your password stays the same.")
@@ -162,13 +187,35 @@ def forgot(email: str):
 
 def reset_password(token: str, new: str):
     _check_password_rules(new)
-    uid = _use_link(token, "reset")
+    if not token or len(token) > 200:
+        raise AuthError("That link isn't valid.")
+    password_hash = hash_password(new)
     with db.engine.begin() as c:
-        c.execute(db.users.update().where(db.users.c.id == uid).values(password_hash=hash_password(new)))
-        c.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))   # sign out everywhere
+        db.lock_writes(c)
+        uid = c.execute(sa.select(db.email_tokens.c.user_id).where(db.email_tokens.c.token_hash == _h(token))).scalar()
+        user = locked_user(c, uid)
+        if not user or user.disabled:
+            raise AuthError("That link isn't valid.")
+        _use_link(c, token, "reset")
+        replace_password(c, uid, password_hash)
+        result = locked_user(c, uid)
     forget(uid)
     mark_verified(uid)          # they proved they can read that inbox
-    return get_user(uid)
+    return result
+
+
+def locked_user(c, uid: str):
+    return c.execute(sa.select(db.users).where(db.users.c.id == uid).with_for_update()).first()
+
+
+def revoke_sessions(c, uid: str):
+    c.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))
+
+
+def replace_password(c, uid: str, password_hash: str):
+    c.execute(db.users.update().where(db.users.c.id == uid).values(password_hash=password_hash))
+    revoke_sessions(c, uid)
+    c.execute(db.email_tokens.delete().where(db.email_tokens.c.user_id == uid, db.email_tokens.c.purpose == "reset"))
 
 
 def get_user(uid: str):
@@ -181,32 +228,45 @@ def user_ids() -> list:
         return [r[0] for r in c.execute(sa.select(db.users.c.id).where(db.users.c.disabled == sa.false()))]
 
 
-def _create(email: str, name: str, password_hash=None, google_sub=None):
+def insert_user(c, email: str, name: str, password_hash=None, google_sub=None, is_admin=False) -> str:
     email = email.strip().lower()
-    if not EMAIL_RE.match(email):
+    if not EMAIL_RE.fullmatch(email) or len(email) > 254:
         raise AuthError("Enter a valid email address.")
     uid = "u_" + secrets.token_hex(8)
-    with db.engine.begin() as c:
-        if c.execute(sa.select(db.users.c.id).where(db.users.c.email == email)).first():
-            raise AuthError("There is already an account with that email. Sign in instead.")
-        first = c.execute(sa.select(sa.func.count()).select_from(db.users)).scalar() == 0
-        # Every new account is a normal user. Admins are made by hand on the server: python -m studio.admin grant <email>
+    try:
         c.execute(db.users.insert().values(id=uid, email=email, name=name.strip()[:120], password_hash=password_hash,
-                                           google_sub=google_sub, is_admin=False, created_at=time.time()))
+                                           google_sub=google_sub, is_admin=is_admin, created_at=time.time()))
+    except sa.exc.IntegrityError as e:
+        raise AuthError("There is already an account with that email. Sign in instead.") from e
+    return uid
+
+
+def _create(email: str, name: str, password_hash=None, google_sub=None):
+    with db.engine.begin() as c:
+        first = c.execute(sa.select(sa.func.count()).select_from(db.users)).scalar() == 0
+        uid = insert_user(c, email, name, password_hash, google_sub)
     config.user_dir(uid).mkdir(parents=True, exist_ok=True)
     if google_sub:
-        mark_verified(uid)      # Google has already confirmed this address
+        mark_verified(uid)
     return get_user(uid), first
+
+
+def checked_password(password: str) -> str:
+    _check_password_rules(password)
+    return hash_password(password)
 
 
 def signup(email: str, password: str, name: str = ""):
     """A new account with an email and password. Only a salted scrypt hash of the password is kept."""
-    _check_password_rules(password)
-    return _create(email, name, password_hash=hash_password(password))
+    if not config.ALLOW_SIGNUP:
+        raise AuthError("Public registration is closed.")
+    return _create(email, name, password_hash=checked_password(password))
 
 
 def login(email: str, password: str):
     email = email.strip().lower()
+    if len(email) > 254 or len(password) > 200:
+        raise AuthError("That email and password don't match.")
     with db.engine.connect() as c:
         u = c.execute(sa.select(db.users).where(db.users.c.email == email)).first()
     if u and not u.password_hash and u.google_sub and not u.disabled:
@@ -218,19 +278,27 @@ def login(email: str, password: str):
         raise AuthError("That email and password don't match.")
     if u.disabled:
         raise AuthError("This account has been disabled.")
-    return get_user(u.id)
+    return u
 
 
 def change_password(uid: str, current: str, new: str, keep_token: str = ""):
     u = get_user(uid)
+    if not u or u.disabled:
+        raise AuthError("Your account is unavailable.")
     _check_password_rules(new)
     if u.password_hash:
         try:
             login(u.email, current)
         except AuthError:
             raise AuthError("Your current password is not right.")
+    password_hash = hash_password(new)
     with db.engine.begin() as c:
-        c.execute(db.users.update().where(db.users.c.id == uid).values(password_hash=hash_password(new)))
+        db.lock_writes(c)
+        account = locked_user(c, uid)
+        if not account or account.disabled or account.password_hash != u.password_hash:
+            raise AuthError("Your account changed. Sign in again.")
+        c.execute(db.users.update().where(db.users.c.id == uid).values(password_hash=password_hash))
+        c.execute(db.email_tokens.delete().where(db.email_tokens.c.user_id == uid, db.email_tokens.c.purpose == "reset"))
         # sign out everywhere else, so a stolen session dies with the old password
         c.execute(db.sessions.delete().where(db.sessions.c.user_id == uid, db.sessions.c.token_hash != _h(keep_token)))
     forget(uid)
@@ -264,9 +332,15 @@ def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def start_session(uid: str, ip: str = "", agent: str = "") -> str:
+def start_session(uid: str, ip: str = "", agent: str = "", expected=None) -> str:
     token = secrets.token_urlsafe(32)
     with db.engine.begin() as c:
+        if expected is not None:
+            db.lock_writes(c)
+            current = locked_user(c, uid)
+            if (not current or current.disabled or current.password_hash != expected.password_hash
+                    or current.google_sub != expected.google_sub):
+                raise AuthError("Your account changed. Sign in again.")
         c.execute(db.sessions.insert().values(token_hash=_h(token), user_id=uid, created_at=time.time(),
                                               expires_at=time.time() + config.SESSION_DAYS * 86400,
                                               ip=ip[:64], agent=agent[:300]))
@@ -290,6 +364,8 @@ def user_for(token: str, fresh: bool = False):
         row = c.execute(sa.select(db.users).join(db.sessions, db.sessions.c.user_id == db.users.c.id).where(
             db.sessions.c.token_hash == h, db.sessions.c.expires_at > now,
             db.users.c.disabled == sa.false())).first()
+    if fresh:
+        return row
     if row:
         if len(_sess) > 50000:
             for k in [k for k, v in list(_sess.items()) if now - v[0] > SESS_FOR]:
@@ -363,7 +439,7 @@ def google_finish(code: str, state: str):
     """Returns (user, is_first_user, next path)."""
     with _lock:
         st = _states.pop(state, None)
-    if not st:
+    if not st or st[0] < time.time() - 900:
         raise AuthError("That sign-in link has expired. Try again.")
     cid, secret = config.google_client()
     tok = httpx.post("https://oauth2.googleapis.com/token", timeout=30, data={
@@ -381,10 +457,14 @@ def google_finish(code: str, state: str):
         # The Google identity (sub) is what proves who someone is. The email is only a way to find an older
         # password account, and only when that account has not been linked to a different Google identity already.
         u = c.execute(sa.select(db.users).where(db.users.c.google_sub == info["sub"])).first()
+        if not u and not config.ALLOW_SIGNUP:
+            raise AuthError("Public registration is closed.")
         if not u:
             u = c.execute(sa.select(db.users).where(db.users.c.email == email)).first()
             if u and u.google_sub and u.google_sub != info["sub"]:
                 raise AuthError("This email address is already linked to a different Google account.")
+        if u and u.disabled:
+            raise AuthError("This account has been disabled.")
         if u and not u.google_sub:
             # First Google sign-in for an email that already has a password account. That password was set without
             # proving ownership of the email, so drop it (and any open sessions): only the Google owner keeps access.

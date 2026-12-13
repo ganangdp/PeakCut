@@ -1,13 +1,12 @@
-"""Everything only an admin may do: the numbers on /admin, and switching accounts off.
+"""Admin dashboard and local account bootstrap.
 
-Who is an admin is the `is_admin` value on their row in the users table and nothing else. No web request can
-change it, and no email address is special in the code. It is set by hand, on the server:
-
+    python -m studio.admin create someone@example.com --admin
     python -m studio.admin list
     python -m studio.admin grant someone@example.com
     python -m studio.admin revoke someone@example.com
-
-Admins see accounts and AI use. They do not see anyone's videos, clips or connected accounts."""
+"""
+import argparse
+import getpass
 import shutil
 import sys
 import time
@@ -15,7 +14,7 @@ from collections import defaultdict
 
 import sqlalchemy as sa
 
-from . import config, db
+from . import auth, config, db
 
 class Refused(ValueError):
     """Something an admin asked for that is not allowed. `status` is the HTTP status to answer with."""
@@ -130,6 +129,18 @@ def user_list(q: str = "", show: str = "all", sort: str = "created_at", page: in
             "page": page, "pages": pages}
 
 
+def resources(uid: str) -> dict:
+    from . import ctx, jobs, storage
+    with ctx.as_user(uid):
+        videos = jobs.list_jobs()
+    return {"storage_bytes": storage.user_bytes(uid),
+            "active_recordings": sum(j["status"] == "live" for j in videos),
+            "queued_jobs": sum(j["status"] == "queued" for j in videos),
+            "running_jobs": sum(j["status"] == "running" for j in videos),
+            "videos": len(videos),
+            "clips": sum(clip.get("status") == "done" for j in videos for clip in j.get("clips", []))}
+
+
 def user_detail(uid: str) -> dict:
     """One account's AI use. Not their videos, clips or connected accounts."""
     g = db.usage.c
@@ -147,28 +158,68 @@ def user_detail(uid: str) -> dict:
             db.sessions.c.user_id == uid, db.sessions.c.expires_at > time.time())).scalar()
     return {"id": r.id, "email": r.email, "name": r.name, "role": "admin" if r.is_admin else "user", "disabled": bool(r.disabled),
             "created_at": r.created_at, "last_seen": r.last_seen,
-            "signed_in_devices": int(devices), "recent": recent, "by_purpose": by_purpose}
+            "signed_in_devices": int(devices), "recent": recent, "by_purpose": by_purpose, "resources": resources(uid)}
 
 
 # ---------------------------------------------------------------- actions
-def set_disabled(admin, uid: str, off) -> dict:
-    if not isinstance(off, bool):
-        raise Refused("Bad request.")
+def create_user(email: str, name: str, password: str, role="user", actor=None) -> dict:
+    if role not in ("user", "admin"):
+        raise Refused("Choose the user or admin role.")
+    password_hash = auth.checked_password(password)
     with db.engine.begin() as c:
-        target = c.execute(sa.select(db.users).where(db.users.c.id == uid)).first()
+        uid = auth.insert_user(c, email, name, password_hash, is_admin=(role == "admin"))
+        c.execute(db.email_ok.insert().values(user_id=uid, verified_at=time.time()))
+        config.user_dir(uid).mkdir(parents=True, exist_ok=True)
+        _log(c, actor.id if actor else uid, "create", uid, role)
+    _rows_cache["t"] = 0
+    return auth.public(auth.get_user(uid))
+
+
+def change_user(actor, uid: str, action: str, value=None) -> dict:
+    if action == "disabled" and not isinstance(value, bool):
+        raise Refused("Choose whether to disable the account.")
+    if action == "role" and value not in ("user", "admin"):
+        raise Refused("Choose the user or admin role.")
+    if uid == actor.id and (action == "role" or action == "disabled"):
+        raise Refused("You can't change your own role or account status.")
+    if action == "password":
+        value = auth.checked_password(value)
+
+    with db.engine.begin() as c:
+        db.lock_writes(c)
+        # Lock both rows in a consistent order. A concurrent demotion or disable takes effect before any later edit.
+        rows = {r.id: r for r in c.execute(sa.select(db.users).where(db.users.c.id.in_((actor.id, uid)))
+                                         .order_by(db.users.c.id).with_for_update())}
+        target, current_admin = rows.get(uid), rows.get(actor.id)
+        if not current_admin or current_admin.disabled or not current_admin.is_admin:
+            raise Refused("Not Found", 404)
         if not target:
             raise Refused("No such account", 404)
-        if target.id == admin.id:
-            raise Refused("You can't disable your own account.")
-        if target.is_admin:
-            raise Refused("Admin accounts can't be disabled from here.")
-        c.execute(db.users.update().where(db.users.c.id == uid).values(disabled=off))
-        if off:
-            c.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))   # signed out everywhere, at once
-        _log(c, admin.id, "disable" if off else "enable", uid)
-    from . import auth
+        if action == "password":
+            auth.replace_password(c, uid, value)
+        elif action == "role":
+            c.execute(db.users.update().where(db.users.c.id == uid).values(is_admin=(value == "admin")))
+        elif action == "disabled":
+            c.execute(db.users.update().where(db.users.c.id == uid).values(disabled=value))
+        elif action != "sessions":
+            raise Refused("Not Found", 404)
+
+        if action in ("role", "sessions") or (action == "disabled" and value):
+            auth.revoke_sessions(c, uid)
+        if action == "disabled" and value:
+            from . import agents
+            agents.revoke_user(c, uid)
+            c.execute(db.email_tokens.delete().where(db.email_tokens.c.user_id == uid, db.email_tokens.c.purpose == "reset"))
+        event = {"disabled": "disable" if value else "enable", "role": f"role:{value}",
+                 "password": "password:reset", "sessions": "sessions:revoke"}[action]
+        _log(c, actor.id, event, uid)
     auth.forget(uid)
-    return {"ok": True, "disabled": off}
+    _rows_cache["t"] = 0
+    return {"ok": True}
+
+
+def set_disabled(admin, uid: str, off) -> dict:
+    return {**change_user(admin, uid, "disabled", off), "disabled": off}
 
 
 # ---------------------------------------------------------------- by hand, on the server
@@ -187,6 +238,23 @@ def set_admin(email: str, on: bool) -> bool:
 
 def _cli(argv):
     db.init()
+    if argv[:1] == ["create"]:
+        parser = argparse.ArgumentParser(prog="python -m studio.admin create")
+        parser.add_argument("email")
+        parser.add_argument("--name", default="")
+        parser.add_argument("--admin", action="store_true")
+        args = parser.parse_args(argv[1:])
+        password = getpass.getpass("Password: ")
+        if password != getpass.getpass("Repeat password: "):
+            print("Passwords do not match.", file=sys.stderr)
+            return 1
+        try:
+            user = create_user(args.email, args.name, password, "admin" if args.admin else "user")
+        except (auth.AuthError, Refused) as e:
+            print(e, file=sys.stderr)
+            return 1
+        print(f"Created {user['email']} ({user['role']}).")
+        return 0
     if argv[:1] == ["list"]:
         with db.engine.connect() as c:
             for r in c.execute(sa.select(db.users).order_by(db.users.c.created_at)):
@@ -194,7 +262,7 @@ def _cli(argv):
         return 0
     if len(argv) == 2 and argv[0] in ("grant", "revoke"):
         if not set_admin(argv[1], argv[0] == "grant"):
-            print(f"No account with the email {argv[1]}. They need to sign up first.")
+            print(f"No account with the email {argv[1]}. Create the account first.")
             return 1
         print(f"{argv[1]} is now {'an admin' if argv[0] == 'grant' else 'a normal user'}.")
         return 0

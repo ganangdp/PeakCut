@@ -159,7 +159,7 @@ check("a missing file is never cached", fresh.get("/brand/nope.png").headers.get
 codes = [c.put("/api/creators/sync-test", json={"min_score": 50}, headers=ORIGIN).status_code for _ in range(65)]
 check("creator edits are throttled", (codes[0], codes[-1]), (200, 429))
 bad_login = [anon.post("/api/auth/login", json={"email": "zed@example.com", "password": "wrong"}, headers=ORIGIN).status_code for _ in range(10)]
-check("password guessing is throttled", bad_login[-1], 400)
+check("password guessing is throttled", bad_login[-1], 429)
 check("...and says so", "Too many" in anon.post("/api/auth/login", json={"email": "zed@example.com", "password": "wrong"}, headers=ORIGIN).text, True)
 
 print("\n%d failed" % len(fails) if fails else "\nALL PASSED")

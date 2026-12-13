@@ -205,7 +205,7 @@ def delete_account(uid: str) -> dict:
             jobs.delete(j["id"])
     with db.engine.begin() as c:
         for t in reversed(db.meta.sorted_tables):
-            if t.name != "users" and "user_id" in t.c:
+            if t.name not in ("users", "agent_audit") and "user_id" in t.c:
                 c.execute(t.delete().where(t.c.user_id == uid))
         c.execute(db.users.delete().where(db.users.c.id == uid))
     auth.forget(uid)

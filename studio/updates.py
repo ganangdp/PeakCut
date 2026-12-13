@@ -30,7 +30,7 @@ from . import config
 
 REPO = (config.env("PEAKCUT_UPDATE_REPO") or "haziqahmedqasmi/peakcut").strip().strip("/")
 BRANCH = (config.env("PEAKCUT_UPDATE_BRANCH") or "main").strip()
-ON = config.env("PEAKCUT_UPDATE_CHECK", "1") != "0" and bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", REPO))
+ON = not config.PRIVATE_ACCOUNTS and config.env("PEAKCUT_UPDATE_CHECK", "1") != "0" and bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", REPO))
 EVERY = 60
 UA = {"User-Agent": "PeakCut-update-check"}
 _state = {"checked": 0.0, "result": None, "seen": "", "notes": None}
@@ -143,6 +143,8 @@ def _settings_file():
 
 
 def auto_on() -> bool:
+    if not ON:
+        return False
     try:
         return bool(json.loads(_settings_file().read_text(encoding="utf-8")).get("auto"))
     except (OSError, ValueError, AttributeError):
