@@ -143,7 +143,7 @@ $("pwshow").addEventListener("click", () => {
   $("pwshow").setAttribute("aria-label", on ? "Hide password" : "Show password");
   p.focus();
 });
-$("swap").innerHTML = up ? 'Already have an account? <a href="/login">Sign in</a>' : 'New to PeakCut? <a href="/signup">Create an account</a>';
+if (up) $("swap").innerHTML = 'Already have an account? <a href="/login">Sign in</a>';
 $("google").href = "/auth/google/start?next=" + encodeURIComponent(dest);
 const fail = m => { $("err").textContent = m; $("err").classList.add("on"); };
 const qs = new URLSearchParams(location.search);
@@ -153,6 +153,7 @@ if (qs.get("confirm")) fail("Confirm your email first. Sign in and we'll send yo
 if (qs.get("verified")) { const n = document.createElement("div"); n.className = "note"; n.textContent = "Email confirmed. Sign in to start clipping."; $("f").prepend(n); }
 const checkEmail = mail => { $("ckmail").textContent = mail || "your email"; $("formside").hidden = true; $("check").classList.add("on"); $("h").hidden = $("p").hidden = true; };
 fetch("/api/public").then(r => r.json()).then(p => {
+  if (!up && p.allow_signup) $("swap").innerHTML = 'New to PeakCut? <a href="/signup">Create an account</a>';
   if (p.google) { $("google").hidden = false; $("or").hidden = false; }
 }).catch(() => {});
 $("f").addEventListener("submit", async e => {

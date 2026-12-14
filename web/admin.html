@@ -161,6 +161,10 @@ dialog::backdrop{background:rgba(14,12,11,.42)}
 .dlg.wide{width:720px;max-height:calc(100vh - 48px);overflow:auto}
 .dlg h2{font-size:18px;font-weight:600;color:var(--brand-ink)}
 .dlg h3{font-size:13px;font-weight:600;color:var(--dim);margin-top:6px}
+.dlg label{display:flex;flex-direction:column;gap:5px}
+.dlg fieldset{border:1px solid var(--line);padding:10px 12px}
+.dlg fieldset label{display:block}
+.dlg .help[role="alert"]{color:#98231c}
 .dlg-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .facts div{background:var(--muted);border-radius:var(--r-sm);padding:10px 12px}
@@ -258,7 +262,8 @@ function toast(msg, kind = "") {
 
 const S = {tab:"overview", data:null, me:null, q:"", filter:"all", sort:"created_at", fb:null, fbStatus:"open", fbFresh:new Set()};
 const TABS = {overview:["Overview", "home", "Sign-ups, videos and AI use across this PeakCut server."],
-              users:["Users", "users", "Every account. Open one to see how much it uses the AI."],
+              users:["Users", "users", "Manage accounts, sessions and resource usage."],
+              agents:["Agent tokens", "users", "Issue and revoke scoped tokens and review agent activity."],
               feedback:["Feedback", "chat", "Bug reports, feature ideas and other messages from users."],
               activity:["Activity", "clock", "Everything admins have done, newest first."]};
 const pathFor = t => "/admin" + (t === "overview" ? "" : "/" + t);
@@ -364,7 +369,8 @@ function drawUsers(a) {
       <span class="sub">Page ${num(L.page)} of ${num(L.pages)}</span><button class="btn sm" data-act="upage" data-p="${L.page + 1}" ${L.page >= L.pages ? "disabled" : ""}>Next</button></div>` : "";
   return `<div class="toolbar"><input type="search" id="q" placeholder="Search by name or email" value="${esc(S.q)}" aria-label="Search accounts">
       <div class="seg">${seg("all", "All")}${seg("disabled", "Disabled")}${seg("admins", "Admins")}</div>
-      <span class="sub">${num(L.total)} of ${num(L.all)}</span></div>
+      <span class="sub">${num(L.total)} of ${num(L.all)}</span>
+      <button class="btn primary sm" data-act="newuser">Create user</button></div>
     <div class="card"><div class="scroll"><table><tr><th>Account</th><th><button data-act="sort" data-k="created_at" style="all:unset;cursor:pointer;color:${S.sort === "created_at" ? "var(--brand-deep)" : "inherit"}">Joined</button></th>
       <th><button data-act="sort" data-k="last_seen" style="all:unset;cursor:pointer;color:${S.sort === "last_seen" ? "var(--brand-deep)" : "inherit"}">Last active</button></th>
       ${th("ai_calls", "AI calls")}${th("tokens", "AI tokens")}${th("videos", "Videos")}${th("clips", "Clips")}</tr>
@@ -375,6 +381,31 @@ function drawUsers(a) {
         <td class="num">${num(u.ai_calls)}</td><td class="num">${esc(kfmt(u.tokens || 0))}</td>
         <td class="num">${num(u.videos)}</td><td class="num">${num(u.clips)}</td></tr>`).join("")
         || `<tr><td colspan="7"><div class="empty"><b>No accounts match</b>Try another search or filter.</div></td></tr>`}</table></div>${pager}</div>`;
+}
+
+async function loadAgents() {
+  try { S.agents = await api("/api/admin/agent-tokens"); }
+  catch (e) { toast(e.message, "bad"); }
+  if (S.tab === "agents") draw();
+}
+function drawAgents() {
+  if (!S.agents) return '<div class="empty"><b>Loading agent tokens…</b></div>';
+  const {tokens, audit} = S.agents, names = new Map(tokens.map(t => [t.id, t.name]));
+  return `<div class="toolbar"><button class="btn primary sm" data-act="newtoken">Issue token</button></div>
+    <div class="card"><div class="scroll"><table>
+      <tr><th>Agent</th><th>Account</th><th>Role and scopes</th><th>Expires</th><th>Status</th></tr>
+      ${tokens.map(t => `<tr><td><b>${esc(t.name)}</b><div class="sub">${esc(t.id)}</div></td>
+        <td>${esc(t.email || t.user_id)}</td><td>${esc(t.role)}<div class="sub">${esc(t.scopes.split(" ").join(", "))}</div></td>
+        <td>${esc(when(t.expires_at))}</td><td>${t.revoked_at ? "Revoked" : t.expires_at < Date.now() / 1000 ? "Expired"
+          : `<button class="btn sm danger" data-act="revoketoken" data-id="${esc(t.id)}">Revoke</button>`}</td></tr>`).join("")
+        || '<tr><td colspan="5">No agent tokens issued.</td></tr>'}
+    </table></div></div>
+    <div class="card" style="margin-top:16px"><div class="card-head"><h2>Recent agent requests</h2></div><div class="scroll"><table>
+      <tr><th>Time</th><th>Token</th><th>Operation</th><th>Status</th></tr>
+      ${audit.map(r => `<tr><td>${esc(when(r.t))}</td><td title="${esc(r.token_id)}">${esc(names.get(r.token_id) || r.token_id)}</td>
+        <td>${esc(r.method)} ${esc(r.route)}</td><td>${num(r.status)}</td></tr>`).join("")
+        || '<tr><td colspan="4">No agent requests recorded.</td></tr>'}
+    </table></div></div>`;
 }
 
 function drawActivity(a) {
@@ -424,6 +455,7 @@ function draw() {
   $("#title").textContent = title; $("#subtitle").textContent = sub;
   $("#actions").innerHTML = `<button class="btn sm" data-act="refresh">Refresh</button>`;
   if (S.tab === "feedback") { if (!S.fb && !S.fbLoading) { S.fbLoading = true; loadFeedback().finally(() => S.fbLoading = false); } $("#view").innerHTML = drawFeedback(); return; }
+  if (S.tab === "agents") { $("#view").innerHTML = drawAgents(); return; }
   if (!a) return;
   const keep = document.activeElement?.id === "q" ? $("#q").selectionStart : null;
   $("#view").innerHTML = {overview: drawOverview, users: drawUsers, activity: drawActivity}[S.tab](a);
@@ -437,6 +469,7 @@ function go(tab, push = true) {
   if (tab !== S.tab) S.fbFresh.clear();
   S.tab = tab; if (push && location.pathname !== pathFor(tab)) history.pushState(null, "", pathFor(tab));
   if (tab === "feedback") loadFeedback();
+  if (tab === "agents") loadAgents();
   draw(); $("#main").scrollTo(0, 0);
 }
 addEventListener("popstate", () => go(fromPath(), false));
@@ -447,18 +480,26 @@ async function userDialog(id) {
   const d = $("#dlg");
   d.innerHTML = `<div class="dlg wide"><p class="help">Loading…</p></div>`; d.showModal();
   let u; try { u = await api(`/api/admin/users/${encodeURIComponent(id)}`); } catch (e) { d.close(); return toast(e.message, "bad"); }
-  const row = shownUser(id) || {};
+  const row = shownUser(id) || {}, r = u.resources, own = id === S.me?.id;
   d.innerHTML = `<div class="dlg wide"><div class="card-head" style="margin:0"><div><h2>${esc(u.name || u.email.split("@")[0])}
       ${u.role === "admin" ? ` <span class="pill brand">Admin</span>` : ""}${u.disabled ? ` <span class="pill bad">Disabled</span>` : ""}</h2><p class="sub">${esc(u.email)}</p></div>
       <div class="row">
-        ${u.role === "admin" ? "" : `<button class="btn sm ${u.disabled ? "" : "danger"}" data-act="disable" data-id="${esc(u.id)}" data-off="${u.disabled ? "0" : "1"}">${u.disabled ? "Enable account" : "Disable account"}</button>`}
+        ${own ? "" : `<button class="btn sm ${u.disabled ? "" : "danger"}" data-act="disable" data-id="${esc(u.id)}" data-off="${u.disabled ? "0" : "1"}">${u.disabled ? "Enable account" : "Disable account"}</button>`}
         ${u.role === "admin" ? "" : `<button class="btn sm danger" data-act="deluser" data-id="${esc(u.id)}">Delete account</button>`}
         <button class="btn sm" data-act="closedlg">Close</button></div></div>
+    <div class="toolbar">
+      ${own ? "" : `<button class="btn sm" data-act="role" data-id="${esc(id)}" data-role="${u.role === "admin" ? "user" : "admin"}">Change role</button>`}
+      <button class="btn sm" data-act="password" data-id="${esc(id)}">Reset password</button>
+      <button class="btn sm" data-act="sessions" data-id="${esc(id)}">Revoke sessions</button>
+    </div>
     <div class="facts"><div><b>${num(row.ai_calls)}</b><span>AI calls</span></div><div><b>${esc(kfmt(row.tokens || 0))}</b><span>AI tokens</span></div>
-      <div><b>${num(row.videos)}</b><span>Videos</span></div><div><b>${num(row.clips)}</b><span>Clips</span></div>
+      <div><b>${num(r.videos)}</b><span>Videos</span></div><div><b>${num(r.clips)}</b><span>Clips</span></div>
+      <div><b>${(r.storage_bytes / 1e9).toFixed(2)}</b><span>Storage (GB)</span></div>
+      <div><b>${num(r.active_recordings)}</b><span>Active recordings</span></div>
+      <div><b>${num(r.queued_jobs)}</b><span>Queued jobs</span></div>
+      <div><b>${num(r.running_jobs)}</b><span>Running jobs</span></div>
       <div><b>${esc(day(u.created_at))}</b><span>Joined</span></div><div><b>${esc(ago(u.last_seen))}</b><span>Last active</span></div>
       <div><b>${num(u.signed_in_devices)}</b><span>Signed-in devices</span></div><div><b>${row.verified === false ? "No" : "Yes"}</b><span>Email confirmed</span></div></div>
-    <p class="note">You can see how much this account uses the AI. Their videos, clips and connected accounts stay private to them.</p>
     <h3>What they use the AI for</h3>${hbars(u.by_purpose, r => `${kfmt(r[1])} tokens · ${num(r[2])} call${r[2] === 1 ? "" : "s"}`)}
     <h3>Latest AI calls</h3>
     ${u.recent.length ? `<div class="scroll"><table><tr><th>When</th><th>What</th><th class="num">Tokens</th></tr>
@@ -473,6 +514,59 @@ function confirmDialog(title, text, okLabel, danger) {
   });
 }
 
+function editDialog(title, fields, button, submit) {
+  const d = $("#dlg");
+  d.innerHTML = `<form class="dlg wide"><h2>${esc(title)}</h2>${fields}<p class="help" role="alert" hidden></p>
+    <div class="dlg-foot"><button type="button" class="btn" data-act="closedlg">Cancel</button>
+      <button class="btn primary">${esc(button)}</button></div></form>`;
+  const f = d.querySelector("form"), save = f.querySelector("button.btn.primary"), error = f.querySelector('[role="alert"]');
+  f.onsubmit = async e => {
+    e.preventDefault();
+    save.disabled = true; error.hidden = true;
+    try {
+      const result = await submit(new FormData(f));
+      if (typeof result === "function") result();
+      else d.close();
+    } catch (err) { error.textContent = err.message; error.hidden = false; }
+    finally { save.disabled = false; }
+  };
+  d.onclose = () => { if (!d.open) d.replaceChildren(); d.onclose = null; };
+  if (!d.open) d.showModal();
+  return f;
+}
+
+function showToken(token) {
+  const d = $("#dlg");
+  d.innerHTML = `<div class="dlg wide"><h2>Copy agent token</h2><p class="help">Save this token in the agent’s secret store. It appears here once.</p>
+    <label>Bearer token<input readonly aria-label="Bearer token"></label>
+    <div class="dlg-foot"><button class="btn" data-act="closedlg">Close</button></div></div>`;
+  d.querySelector("input").value = token;
+  d.onclose = () => { d.replaceChildren(); d.onclose = null; };
+  if (!d.open) d.showModal();
+  d.querySelector("input").select();
+}
+
+function issueDialog() {
+  const {roles} = S.agents;
+  const f = editDialog("Issue agent token", `<label>Agent name<input name="name" required maxlength="80"></label>
+    <label>PeakCut account email<input name="email" type="email" required></label>
+    <label>Agent role<select name="role">${Object.keys(roles).map(role => `<option>${esc(role)}</option>`).join("")}</select></label>
+    <label>Expires in days<input name="days" type="number" value="30" min="1" max="90" required></label>
+    <fieldset><legend>Scopes</legend><div id="agent-scopes"></div></fieldset>`, "Issue token", async fields => {
+    const scopes = fields.getAll("scope");
+    if (!scopes.length) throw new Error("Choose at least one scope.");
+    const result = await send("/api/admin/agent-tokens", {
+      email: fields.get("email"), name: fields.get("name"), role: fields.get("role"), days: Number(fields.get("days")), scopes
+    });
+    loadAgents();
+    return () => showToken(result.token);
+  });
+  const scopes = () => { f.querySelector("#agent-scopes").innerHTML = roles[f.elements.role.value].map(scope =>
+    `<label><input type="checkbox" name="scope" value="${esc(scope)}"> ${esc(scope)}</label>`).join(""); };
+  f.elements.role.onchange = scopes;
+  scopes();
+}
+
 let qTimer = null;
 document.addEventListener("input", e => { if (e.target.id === "q") { S.q = e.target.value; S.upage = 1; clearTimeout(qTimer); qTimer = setTimeout(loadUsers, 250); } });
 document.addEventListener("click", async e => {
@@ -480,7 +574,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, d = b.dataset;
   try {
     if (a === "tab") { e.preventDefault(); return go(d.k); }
-    if (a === "refresh") { await load(); await loadFeedback(); if (S.tab === "users") await loadUsers(); return toast("Up to date", "ok"); }
+    if (a === "refresh") { await load(); await loadFeedback(); if (S.tab === "users") await loadUsers(); if (S.tab === "agents") await loadAgents(); return toast("Up to date", "ok"); }
     if (a === "upage") { S.upage = Number(d.p); await loadUsers(); return $("#main").scrollTo(0, 0); }
     if (a === "fbfilter") { S.fbStatus = d.k; return loadFeedback(); }
     if (a === "fbset") { await send(`/api/admin/feedback/${d.id}`, {status: d.s}); toast(d.s === "done" ? "Marked done" : "Reopened", "ok"); return loadFeedback(); }
@@ -498,6 +592,31 @@ document.addEventListener("click", async e => {
     if (a === "sort") { e.stopPropagation(); S.sort = d.k; S.upage = 1; return loadUsers(); }
     if (a === "closedlg") return $("#dlg").close();
     if (a === "user") return userDialog(d.id);
+    if (a === "newuser") return editDialog("Create user", `<label>Name<input name="name" maxlength="120"></label>
+      <label>Email<input name="email" type="email" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+      <label>Role<select name="role"><option value="user">User</option><option value="admin">Admin</option></select></label>`, "Create user",
+      async fields => { await send("/api/admin/users", Object.fromEntries(fields)); toast("User created", "ok"); await load(); await loadUsers(); });
+    if (a === "password") return editDialog("Reset password", `<label>New password<input name="password" type="password"
+      autocomplete="new-password" minlength="8" maxlength="200" required></label>
+      <p class="help">This revokes all browser sessions for the account.</p>`, "Reset password", async fields => {
+      await send(`/api/admin/users/${encodeURIComponent(d.id)}/password`, Object.fromEntries(fields));
+      toast("Password reset", "ok");
+    });
+    if (a === "role" || a === "sessions") {
+      const role = a === "role";
+      if (!await confirmDialog(role ? "Change role?" : "Revoke browser sessions?",
+        role ? `Set this account’s role to ${d.role}. The user will need to sign in again.` : "This account will be signed out on every device.",
+        role ? "Change role" : "Revoke sessions", true)) return;
+      await send(`/api/admin/users/${encodeURIComponent(d.id)}/${a}`, role ? {role:d.role} : {});
+      toast(role ? "Role changed" : "Sessions revoked", "ok"); await load(); return loadUsers();
+    }
+    if (a === "newtoken") return issueDialog();
+    if (a === "revoketoken") {
+      if (!await confirmDialog("Revoke agent token?", "The agent will need a new token to make further requests.", "Revoke token", true)) return;
+      await send(`/api/admin/agent-tokens/${encodeURIComponent(d.id)}/revoke`);
+      toast("Agent token revoked", "ok"); return loadAgents();
+    }
     if (a === "disable") {
       const off = d.off === "1", u = shownUser(d.id); if (!u) return;
       $("#dlg").close();
@@ -523,6 +642,7 @@ document.addEventListener("click", async e => {
   S.tab = fromPath(); draw();
   try { S.me = (await api("/api/auth/me")).user; } catch {}
   await load();
+  if (S.tab === "agents") loadAgents();
   if (S.tab !== "feedback") loadFeedback();   // for the count beside Feedback
   setInterval(() => { if (!$("#dlg").open && document.visibilityState === "visible") { load(); if (S.tab !== "feedback") loadFeedback(); } }, 30000);
 })();

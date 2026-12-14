@@ -2,7 +2,7 @@
 
 English comes first and by itself, the first time it is needed (about 480 MB). The others are only downloaded when
 someone asks for them, from Settings -> Speech models or when adding a video in that language. To add a language,
-add a row to MODELS: any NVIDIA NeMo transducer model exported for sherpa-onnx works the same way.
+add a row to MODELS. Indonesian uses a Dolphin CTC model with token timestamps.
 
 A model is unpacked next to where it will live and moved into place only when it is whole, so a download that was
 cut off can never leave half a model behind. When a model's fingerprint (SHA-256) is known, the downloaded file is
@@ -19,6 +19,7 @@ import urllib.request
 from . import config, safe
 
 _SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+_DOLPHIN_SMALL = "sherpa-onnx-dolphin-small-ctc-multi-lang-int8-2025-04-02"
 
 # language -> (name shown on the pages, the model's folder name, where it is downloaded from, size in MB, credit,
 #              the archive's SHA-256 fingerprint, or "" when it is not checked)
@@ -28,6 +29,9 @@ MODELS = {
            "Parakeet TDT 0.6b v2 by NVIDIA (CC-BY-4.0)", ""),
     "ar": ("Arabic", config.ASR_MODEL_AR, config.ASR_MODEL_AR_URL, 107,
            "FastConformer Arabic by NVIDIA (CC-BY-4.0)", config.ASR_MODEL_AR_SHA256),
+    "id": ("Indonesian", _DOLPHIN_SMALL, _SHERPA + _DOLPHIN_SMALL + ".tar.bz2", 192,
+           "Dolphin Small CTC INT8 by DataoceanAI and Tsinghua University (Apache-2.0)",
+           "7346b00ffe42396fff5c96d11892f0d4d72ac11418d47c5a8ada2b0f6ac8d27b"),
 }
 DEFAULT = "en"
 WAIT = 60   # seconds of silence from the connection before giving up, so a stalled download cannot hang everything
@@ -53,10 +57,15 @@ def folder(lang: str = DEFAULT):
 
 
 def ready(lang: str = DEFAULT) -> bool:
-    """Is the whole model there: the word list and all three parts?"""
-    d = folder(lang)
+    """Is the whole model there?"""
+    return _ready_at(lang, folder(lang))
+
+
+def _ready_at(lang: str, d) -> bool:
     if not (d / "tokens.txt").is_file():
         return False
+    if lang == "id":
+        return (d / "model.int8.onnx").is_file()
     return all(any(d.glob(f"{part}*.onnx")) for part in ("encoder", "decoder", "joiner"))
 
 
@@ -95,7 +104,7 @@ def _ssl_context() -> ssl.SSLContext:
 
 
 def _save(lang: str, dest) -> str:
-    """Save the archive to dest, giving up if the connection goes quiet for WAIT seconds. Returns its SHA-256."""
+    """Save the archive and return its SHA-256."""
     st, digest = state[lang], hashlib.sha256()
     with urllib.request.urlopen(MODELS[lang][2], timeout=WAIT, context=_ssl_context()) as r, open(dest, "wb") as f:
         total, got = int(r.headers.get("Content-Length") or 0), 0
@@ -126,8 +135,8 @@ def _fetch(lang: str):
                 if (m.isfile() or m.isdir()) and not m.name.startswith(("/", "..")) and ".." not in m.name.split("/"):
                     t.extract(m, part)
         got = part / name
-        if not got.is_dir():
-            raise OSError("the download did not contain the model")
+        if not _ready_at(lang, got):
+            raise OSError("the download did not contain the full speech model")
         shutil.rmtree(folder(lang), ignore_errors=True)        # a half-finished one from before
         got.rename(folder(lang))
         st["percent"] = 100

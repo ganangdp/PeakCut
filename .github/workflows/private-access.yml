@@ -1,0 +1,50 @@
+name: Private access security and regressions
+
+on:
+  pull_request:
+    branches: [main, homeserver]
+  push:
+    branches: [homeserver]
+
+permissions:
+  contents: read
+
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: peakcut_test
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: peakcut_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U peakcut_test -d peakcut_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Private access on SQLite
+        run: python tests/test_private_access.py
+      - name: Private access on PostgreSQL
+        env:
+          PEAKCUT_TEST_DATABASE_URL: postgresql+psycopg://peakcut_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/peakcut_test
+        run: python tests/test_private_access.py
+      - name: Upstream authentication, admin and scheduling regressions
+        run: |
+          python tests/test_hardening.py
+          python tests/test_local.py
+          python tests/test_admin_users.py
+          python tests/test_updates.py
+          python tests/test_captions.py
+          python tests/test_speech.py
+          python tests/test_schedule.py

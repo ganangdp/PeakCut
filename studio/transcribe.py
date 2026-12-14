@@ -173,6 +173,11 @@ def _new(lang: str = fetch_model.DEFAULT):
     # someone asks for them; here we only wait for a download already running.
     fetch_model.ensure(lang, start=lang == fetch_model.DEFAULT)
     d = fetch_model.folder(lang)
+    if lang == "id":
+        return sherpa_onnx.OfflineRecognizer.from_dolphin_ctc(
+            model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
+            num_threads=THREADS, provider=PROVIDER,
+        )
     return sherpa_onnx.OfflineRecognizer.from_transducer(
         **_model_files(d),
         tokens=str(d / "tokens.txt"),
@@ -185,6 +190,11 @@ def _new(lang: str = fetch_model.DEFAULT):
     )
 
 
+def _copy_limit(lang: str) -> int:
+    # Keep the Indonesian model at one copy per process to share the CPU with live recording and rendering.
+    return 1 if lang == "id" else COPIES
+
+
 def _take(lang: str = fetch_model.DEFAULT, wait: bool = True):
     """A free copy of the language's model: one that is idle, a new one while there is room for more, else wait for
     one (or, with wait=False, None)."""
@@ -194,7 +204,7 @@ def _take(lang: str = fetch_model.DEFAULT, wait: bool = True):
     except queue.Empty:
         pass
     with _lock:
-        make = p.made < COPIES
+        make = p.made < _copy_limit(lang)
         if make:
             p.made += 1
     if make:
@@ -250,10 +260,14 @@ BATCH = int(os.environ.get("PEAKCUT_ASR_BATCH", "1"))   # pieces decoded togethe
 ARABIC_MARKS = re.compile(r"[ً-ْٰـ]")    # vowel marks and the stretching line (tatweel)
 
 
-def _words(tokens, timestamps, a: int, b: int) -> list:
+def _words(tokens, timestamps, a: int, b: int, clip_to_audio: bool = False) -> list:
     out = []
     tokens = [ARABIC_MARKS.sub("", t) for t in tokens]       # Arabic captions read as people type them: no vowel marks
     off, seg_end = a / 16000.0, b / 16000.0
+    if clip_to_audio:
+        # Keep Indonesian subtitles inside the source audio, including the final token of a chunk.
+        latest = max(0.0, seg_end - off - 0.01)
+        timestamps = [max(0.0, min(t, latest)) for t in timestamps]
     cur, gap = None, False
     for tok, t in zip(tokens, timestamps):
         new_word = tok.startswith((" ", "▁")) or gap
@@ -314,6 +328,9 @@ def _decode_remote(pieces: list, lang: str = fetch_model.DEFAULT) -> list:
     # language it was made in. (English is safe either way: that is what an older machine has.)
     if body.get("lang", fetch_model.DEFAULT) != lang:
         raise RemoteLacks(lang)
+    # A worker from before the Indonesian model change can answer in Indonesian using the old model.
+    if lang == "id" and body.get("model") != fetch_model.MODELS[lang][1]:
+        raise RemoteLacks(lang)
     got = body["pieces"]
     if len(got) != len(pieces):
         raise ValueError("wrong number of pieces came back")
@@ -368,7 +385,7 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
                     raise
                 continue
             time.sleep(0.02)
-        out = [_words(tok, ts, a, b) for (a, b, _), (tok, ts) in zip(group, got)]
+        out = [_words(tok, ts, a, b, clip_to_audio=lang == "id") for (a, b, _), (tok, ts) in zip(group, got)]
         done[0] += 1
         if on_progress:
             on_progress(done[0] / len(groups))
@@ -376,7 +393,7 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
 
     # Pieces are independent, so they go to every copy of the model that is free: a video alone on the server
     # uses all of it, and several videos share it piece by piece. The words come back in order.
-    workers = REMOTE_PARALLEL if remote else COPIES
+    workers = REMOTE_PARALLEL if remote else _copy_limit(lang)
     if workers > 1 and len(groups) > 1:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(min(workers, len(groups)), thread_name_prefix="asr") as ex:
@@ -390,7 +407,8 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
                     continue  # the model sometimes says the same word twice at the same moment
                 words.append(w)
     # A word lasts until the next one starts, capped so pauses stay pauses.
+    end = round(len(audio) / 16000, 2) if lang == "id" else float("inf")
     for i, w in enumerate(words):
         nxt = words[i + 1]["s"] if i + 1 < len(words) else w["e"] + 0.4
-        w["e"] = round(max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6))), 2)
+        w["e"] = round(min(end, max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6)))), 2)
     return words

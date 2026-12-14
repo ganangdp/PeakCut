@@ -130,7 +130,8 @@ async def decode(request: Request):
         share = _card_share()
         if share is not None and share >= MEM_FULL:            # nearly full: start fresh now, before requests fail
             _restart(f"card memory {share:.0%} in use")
-    return {"lang": lang, "pieces": [{"tokens": tok, "timestamps": ts} for tok, ts in got]}
+    return {"lang": lang, "model": fetch_model.MODELS[lang][1],
+            "pieces": [{"tokens": tok, "timestamps": ts} for tok, ts in got]}
 
 
 def main():

@@ -15,6 +15,7 @@ from pathlib import Path
 from . import config, load
 
 _used = {"at": 0.0, "bytes": 0}
+_user_sizes: dict[str, tuple[float, int]] = {}
 
 
 def _size(folder: Path) -> int:
@@ -33,6 +34,19 @@ def used_bytes() -> int:
     if time.time() - _used["at"] > 60:
         _used.update(at=time.time(), bytes=_size(config.DATA_DIR))
     return _used["bytes"]
+
+
+def user_bytes(uid: str) -> int:
+    now = time.monotonic()
+    cached = _user_sizes.get(uid)
+    if not cached or now - cached[0] > 60:
+        cached = (now, _size(config.user_dir(uid)))
+        _user_sizes[uid] = cached
+    return cached[1]
+
+
+def forget_user_size(uid: str):
+    _user_sizes.pop(uid, None)
 
 
 def drive_of(path: Path) -> str:

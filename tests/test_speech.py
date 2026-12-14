@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-speech-")
 os.environ.pop("PEAKCUT_MODELS", None)          # models are made and removed: only ever inside this test's folder
@@ -20,7 +22,7 @@ os.environ.update(DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_FETCH_MODEL="0"
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from studio import brain, config, creators, db, fetch_model, jobs, live, server, transcribe  # noqa: E402
+from studio import brain, config, creators, db, fetch_model, jobs, live, server, tools, transcribe  # noqa: E402
 
 db.init()
 fails = []
@@ -39,11 +41,11 @@ assert str(config.MODELS_DIR).startswith(os.environ["PEAKCUT_DATA"]), "the test 
 downloads = []
 
 
-def archive(name):
-    """A tiny stand-in for the real archive: the right folder name, the four files."""
+def archive(name, files=("tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx")):
+    """A tiny stand-in for the real archive with its model folder and files."""
     src = Path(tempfile.mkdtemp(prefix="pc-tar-")) / name
     src.mkdir()
-    for n in ("tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"):
+    for n in files:
         (src / n).write_bytes(b"model")
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:bz2") as t:
@@ -51,7 +53,8 @@ def archive(name):
     return out.getvalue()
 
 
-ARCHIVES = {k: archive(m[1]) for k, m in fetch_model.MODELS.items()}
+ARCHIVES = {k: archive(fetch_model.MODELS[k][1]) for k in ("en", "ar")}
+ARCHIVES["id"] = archive(fetch_model.MODELS["id"][1], ("tokens.txt", "model.int8.onnx"))
 tampered = set()      # languages whose download is swapped for a different file
 
 
@@ -68,7 +71,7 @@ def fake_open(url, timeout=None, context=None):
 
 
 # ---- the list of models, and where Arabic comes from
-check("English and Arabic are known", sorted(fetch_model.MODELS), ["ar", "en"])
+check("English, Arabic and Indonesian are known", sorted(fetch_model.MODELS), ["ar", "en", "id"])
 check("Arabic is downloaded from its own address, not English's", fetch_model.MODELS["ar"][2] != fetch_model.MODELS["en"][2], True)
 check("Arabic's address names one fixed version of the file, not the latest",
       fetch_model.MODELS["ar"][2], lambda u: "/resolve/main/" not in u and re.search(r"/resolve/[0-9a-f]{40}/", u))
@@ -101,8 +104,8 @@ check("...and so does loading the model for transcribing", ("Speech models" in s
 
 # ---- the routes: list, download, remove
 r = c.get("/api/speech").json()["models"]
-check("the page lists both languages with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
-      [("en", "missing", True), ("ar", "missing", True)])
+check("the page lists all spoken languages with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
+      [("en", "missing", True), ("ar", "missing", True), ("id", "missing", True)])
 check("an unknown language is refused", c.post("/api/speech/xx", headers=ORIGIN).status_code, 400)
 check("another website cannot start a download", c.post("/api/speech/ar", headers={"Origin": "https://evil.example"}).status_code, 403)
 check("...and nothing was downloaded", downloads, [])
@@ -137,6 +140,77 @@ check("a model in use is not removed", (c.delete("/api/speech/ar", headers=ORIGI
 transcribe._pool("ar").made -= 1
 check("Arabic can be removed when nothing uses it", (c.delete("/api/speech/ar", headers=ORIGIN).status_code, fetch_model.folder("ar").exists()), (200, False))
 
+# ---- Indonesian uses the verified Dolphin Small archive and token timestamps.
+real_id = fetch_model.MODELS["id"]
+check("Dolphin Small's release archive is pinned by name and SHA-256",
+      ("/releases/download/asr-models/" in real_id[2] and real_id[2].endswith(real_id[1] + ".tar.bz2")
+       and bool(re.fullmatch(r"[a-f0-9]{64}", real_id[5]))), True)
+legacy = config.MODELS_DIR / "sherpa-onnx-whisper-small-attention"
+legacy.mkdir()
+for name in ("encoder.onnx", "decoder.onnx", "tokens.txt"):
+    (legacy / name).write_bytes(b"previous model")
+check("an earlier Whisper install does not count as Dolphin", fetch_model.status("id"), "missing")
+
+fixture_id = real_id[:5] + (hashlib.sha256(ARCHIVES["id"]).hexdigest(),)
+with patch.dict(fetch_model.MODELS, id=fixture_id):
+    tampered.add("id")
+    try:
+        fetch_model.ensure("id")
+        said = ""
+    except RuntimeError as e:
+        said = str(e)
+    finally:
+        tampered.discard("id")
+    check("a bad Dolphin fingerprint leaves no partial install",
+          ("SHA-256" in said, sorted(p.name for p in config.MODELS_DIR.iterdir())), (True, [legacy.name]))
+
+    incomplete = archive(real_id[1], ("tokens.txt",))
+    with (patch.dict(ARCHIVES, id=incomplete),
+          patch.dict(fetch_model.MODELS, id=real_id[:5] + (hashlib.sha256(incomplete).hexdigest(),))):
+        try:
+            fetch_model.ensure("id")
+            said = ""
+        except RuntimeError as e:
+            said = str(e)
+        check("an archive without the Dolphin model is refused before installation",
+              ("full speech model" in said, fetch_model.folder("id").exists()), (True, False))
+
+    check("the admin can install Indonesian from Speech models", c.post("/api/speech/id", headers=ORIGIN).status_code, 200)
+    for _ in range(100):
+        if not fetch_model.state["id"]["doing"]:
+            break
+        time.sleep(0.05)
+    check("Indonesian is ready once the two verified files are installed",
+          (fetch_model.status("id"), sorted(p.name for p in fetch_model.folder("id").iterdir())),
+          ("ready", ["model.int8.onnx", "tokens.txt"]))
+    check("video and streamer settings still accept Indonesian speech",
+          (jobs.clean_options({"lang": "id"}), creators._clean({"lang": "id"})), ({"lang": "id"}, {"lang": "id"}))
+
+    recognizer = Mock()
+    rec = recognizer.from_dolphin_ctc.return_value
+    rec.create_stream.return_value.result = SimpleNamespace(
+        tokens=[" Sel", "amat", " datang", " di", " Pek", "Cut", ",", " ya", "."],
+        timestamps=[0.1, 0.2, 0.4, 0.7, 0.8, 0.9, 0.94, 2.08, 2.12],
+    )
+    with (patch.object(transcribe, "_sherpa", return_value=SimpleNamespace(OfflineRecognizer=recognizer)),
+          patch.object(transcribe, "REMOTE", "")):
+        heard = transcribe.transcribe(transcribe.np.full(16000 * 2, 1000, dtype="int16"), lang="id")
+        kwargs = recognizer.from_dolphin_ctc.call_args.kwargs
+        check("Indonesian uses Dolphin CTC with the configured provider",
+              (Path(kwargs["model"]).name, Path(kwargs["tokens"]).name, kwargs["provider"],
+               kwargs["num_threads"], recognizer.from_transducer.called),
+              ("model.int8.onnx", "tokens.txt", transcribe.PROVIDER, transcribe.THREADS, False))
+        check("Dolphin subwords form time-aligned Indonesian captions", [(w["w"], w["s"]) for w in heard],
+              [("Selamat", 0.1), ("datang", 0.4), ("di", 0.7), ("PekCut,", 0.8), ("ya.", 1.99)])
+        check("Indonesian captions stay inside the audio", heard[-1]["e"], 2.0)
+    with patch.object(transcribe, "COPIES", 4):
+        check("Indonesian stays at one copy and the other models keep their configured limit",
+              (transcribe._copy_limit("id"), transcribe._copy_limit("en"), transcribe._copy_limit("ar")), (1, 4, 4))
+    check("the admin can remove the unused Dolphin model", c.delete("/api/speech/id", headers=ORIGIN).status_code, 200)
+    check("the previous Whisper files stay in place",
+          (fetch_model.ready("id"), sorted(p.name for p in legacy.iterdir())),
+          (False, ["decoder.onnx", "encoder.onnx", "tokens.txt"]))
+
 # ---- choosing the language
 check("a video can be marked as Arabic", jobs.clean_options({"lang": "ar"}), {"lang": "ar"})
 check("an unknown language becomes English", jobs.clean_options({"lang": "xx"}), {"lang": "en"})
@@ -147,15 +221,19 @@ r = c.post("/api/creators", json={"name": "Arabic speaker"}, headers=ORIGIN)
 cid = r.json()["id"]
 c.put(f"/api/creators/{cid}", json={"lang": "ar"}, headers=ORIGIN)
 from studio import auth, ctx  # noqa: E402
-with ctx.as_user(auth.local_user().id):
+with (ctx.as_user(auth.local_user().id), patch.object(tools, "missing", return_value=[]),
+      patch.object(transcribe, "REMOTE", ""), patch.object(live.Session, "start")):
     cr = creators.get(cid)
     check("the creator's language is kept", cr.get("lang"), "ar")
-    try:
-        live.start_session(cr, "https://www.twitch.tv/someone")
-        said = ""
-    except ValueError as e:
-        said = str(e)
-    check("recording an Arabic creator without the model says what to do", "Speech models" in said, True)
+    for lang, label in (("ar", "Arabic"), ("id", "Indonesian")):
+        cr = creators.update(cid, {"lang": lang})
+        try:
+            live.start_session(cr, "https://www.twitch.tv/someone")
+            said = ""
+        except ValueError as e:
+            said = str(e)
+        check(f"recording a creator without the {label} model points to Speech models",
+              label in said and "Speech models" in said, True)
 
 # ---- Arabic words
 tokens = ["▁ال", "ك", "ت", "ا", "بُ", "▁جـ", "ميل", "،", "▁ok"]
@@ -207,6 +285,16 @@ except transcribe.RemoteLacks:
 check("a machine without the Arabic model says so", got, "refused")
 httpx.post = lambda *a, **k: Reply(200, dict(old, lang="ar"))
 check("a machine with the Arabic model is used", transcribe._decode_remote(piece, "ar"), [(["▁hi"], [0.0])])
+for reply in (dict(old, lang="id"), dict(old, lang="id", model="sherpa-onnx-whisper-small-attention")):
+    httpx.post = lambda *a, **k: Reply(200, reply)
+    try:
+        transcribe._decode_remote(piece, "id")
+        got = "used"
+    except transcribe.RemoteLacks:
+        got = "refused"
+    check("the Indonesian response requires the Dolphin model", got, "refused")
+httpx.post = lambda *a, **k: Reply(200, dict(old, lang="id", model=fetch_model.MODELS["id"][1]))
+check("a worker with Dolphin is used for Indonesian", transcribe._decode_remote(piece, "id"), [(["▁hi"], [0.0])])
 httpx.post = real_post
 
 print("ALL PASSED" if not fails else f"{len(fails)} failed")

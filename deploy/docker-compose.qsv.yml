@@ -1,0 +1,15 @@
+# Optional Intel Quick Sync encoder for an Intel render device on Linux.
+services:
+  app:
+    image: ${PEAKCUT_QSV_IMAGE:-peakcut-app:qsv}
+    build:
+      args:
+        PEAKCUT_INTEL_QSV: "1"
+    devices:
+      - "${PEAKCUT_QSV_RENDER_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128"
+    environment:
+      LIBVA_DRIVER_NAME: iHD
+
+  recorder:
+    # Reuse the same build. Only the app renders clips and needs the Intel device.
+    image: ${PEAKCUT_QSV_IMAGE:-peakcut-app:qsv}

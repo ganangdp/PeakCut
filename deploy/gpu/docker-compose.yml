@@ -11,6 +11,7 @@ services:
     environment:
       PEAKCUT_ASR_TOKEN: ${PEAKCUT_ASR_TOKEN:?set PEAKCUT_ASR_TOKEN}
       PEAKCUT_ASR_BATCH: ${PEAKCUT_ASR_BATCH:-16}
+      PEAKCUT_ASR_LANGS: ${PEAKCUT_ASR_LANGS:-en}
       PEAKCUT_ASR_COPIES: ${PEAKCUT_ASR_COPIES:-1}
     ports: ["9000:9000"]
     volumes:

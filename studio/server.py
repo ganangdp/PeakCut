@@ -1,7 +1,6 @@
 """PeakCut web server. Run with:  python -m studio.server
 
-Public pages:  /  /login  /signup          The app:  /app  (signed-in users only)
-Everything under /api, /media and /oauth needs a session, except /api/auth/* and /api/public."""
+The request gate checks browser sessions and scoped agent tokens before protected routes."""
 import contextlib
 import hashlib
 import hmac
@@ -24,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import admin as admins
 from . import campaigns, discover, rising
-from . import account, load, shortcut, updates
+from . import account, agents, load, shortcut, storage, updates
 from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
                profiles, render, safe, templates, transcribe, usage)
 
@@ -40,10 +39,13 @@ def _quiet(fn):
 
 app = FastAPI(title="PeakCut", docs_url=None, redoc_url=None, openapi_url=None)
 WEB = config.ROOT / "web"
-OPEN = ("/api/auth/", "/pub/", "/api/public", "/auth/google/", "/auth/verify", "/brand/", "/assets/", "/webhooks/meta/", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml")
-PAGES = {"/": "landing.html", "/login": "auth.html", "/signup": "auth.html", "/reset": "reset.html",
-         "/privacy": "legal.html", "/terms": "legal.html", "/acceptable-use": "legal.html",
-         "/data-deletion": "legal.html"}
+PUBLIC_PATHS = {
+    "/", "/login", "/signup", "/reset", "/privacy", "/terms", "/acceptable-use", "/data-deletion",
+    "/api/public", "/api/auth/signup", "/api/auth/login", "/api/auth/forgot", "/api/auth/reset", "/api/auth/me",
+    "/auth/google/start", "/auth/google/callback", "/auth/verify",
+    "/webhooks/meta/deauthorize", "/webhooks/meta/data-deletion", "/healthz", "/favicon.ico", "/robots.txt", "/sitemap.xml",
+}
+PUBLIC_PARENTS = {"/pub", "/brand", "/assets"}
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".ts", ".flv"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; "
@@ -120,10 +122,24 @@ class Gate:
         if scope["type"] != "http":
             return await self.inner(scope, receive, send)
         req = Request(scope)
+        if config.PRIVATE_ACCOUNTS and config.HTTPS and scope["scheme"] != "https" and _forwarded_https(req):
+            scope = dict(scope, scheme="https")
+            req = Request(scope)
         path, method = scope["path"], scope["method"]
 
-        async def deny(status, msg, redirect=None):
-            no_keep = {"Cache-Control": "private, no-store"}      # never kept by a browser or CDN
+        agent_token = None
+        agent_route = ""
+
+        async def deny(status, msg, redirect=None, retry=None):
+            no_keep = {"Cache-Control": "private, no-store"}
+            if config.HTTPS:
+                no_keep["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            if retry:
+                no_keep["Retry-After"] = str(retry)
+            if status == 401 and req.headers.get("authorization"):
+                no_keep["WWW-Authenticate"] = "Bearer"
+            if agent_token and status != 429:
+                await run_in_threadpool(agents.log_request, agent_token, method, agent_route, status)      # never kept by a browser or CDN
             resp = RedirectResponse(redirect, 303, headers=no_keep) if redirect else JSONResponse({"detail": msg}, status, headers=no_keep)
             await resp(scope, receive, send)
 
@@ -154,13 +170,36 @@ class Gate:
                         raise HTTPException(413, "That request is too large.")
                 return m
 
-        is_open = path in PAGES or any(path.startswith(p) for p in OPEN)
+        is_open = path in PUBLIC_PATHS or path.rpartition("/")[0] in PUBLIC_PARENTS
         admin_area = path == "/admin" or path.startswith(("/admin/", "/api/admin/"))
-        if config.ACCOUNTS:
+        authorization = req.headers.getlist("authorization")
+        if authorization:
+            if not config.ACCOUNTS:
+                return await deny(401, "Agent access requires sign-in to be enabled.")
+            if req.url.scheme != "https":
+                return await deny(403, "Agent tokens require HTTPS.")
+            scheme, _, secret = authorization[0].partition(" ")
+            try:
+                auth.throttle("agent-ip:" + _ip(req), 600, 60)
+                if len(authorization) == 1 and scheme.lower() == "bearer":
+                    agent_token = await run_in_threadpool(agents.identify, secret)
+                if not agent_token:
+                    return await deny(401, "Invalid agent token.")
+                auth.throttle("agent:" + agent_token.id, agents.RATE_LIMIT, 60)
+            except auth.RateLimited as e:
+                return await deny(429, str(e), retry=60)
+            agent_route, required = agents.route_access(app.routes, scope)
+            user = await run_in_threadpool(agents.owner, agent_token)
+            if not user:
+                return await deny(401, "Invalid agent token.")
+            if admin_area or not required or not agents.permits(agent_token, required):
+                return await deny(403, "This agent token cannot use that operation.")
+        elif config.ACCOUNTS:
             cookie = req.cookies.get(auth.COOKIE, "")
-            user = auth._sess.get(auth._h(cookie)) if cookie and not admin_area else None      # remembered: no database, no thread hop
+            fresh = admin_area or config.PRIVATE_ACCOUNTS
+            user = auth._sess.get(auth._h(cookie)) if cookie and not fresh else None
             user = user[1] if user and time.time() - user[0] < auth.SESS_FOR else (
-                await run_in_threadpool(auth.user_for, cookie, admin_area) if cookie else None)
+                await run_in_threadpool(auth.user_for, cookie, fresh) if cookie else None)
         else:
             # No sign-in: whoever opens the page is the owner. Because nothing else stands in the way, the page
             # must have been asked for by its real address (a number, "localhost", or the address in settings),
@@ -189,12 +228,12 @@ class Gate:
             # is told to confirm; the rest answers "confirm your email first"
             if path == "/app" or path.startswith("/app/"):
                 return await deny(303, "", redirect="/login?confirm=1")
-            if not is_open:
+            if not is_open and path not in ("/api/auth/resend-verification", "/api/auth/logout", "/api/auth/password"):
                 return await deny(403, "Confirm your email first. We sent you a link.")
             user = None if path in ("/login", "/signup") else user
         if user and path in ("/login", "/signup"):
             return await deny(303, "", redirect="/app")
-        scope.setdefault("state", {})["user"] = user
+        scope.setdefault("state", {}).update(user=user, agent_token=agent_token)
         if user and path in ("/api/upload", "/api/upload/start") and method == "POST":
             # decided before a single byte of the file is accepted: verified, has a free slot, has disk space
             def allowed():
@@ -208,9 +247,10 @@ class Gate:
             await run_in_threadpool(auth.touch, user.id)
 
         unchanged = False
+        audited = False
 
         async def send_with_headers(message):
-            nonlocal unchanged
+            nonlocal unchanged, audited
             if unchanged:                       # the browser's copy is current: send no body at all
                 if message["type"] == "http.response.body" and not message.get("more_body"):
                     await send({"type": "http.response.body", "body": b""})
@@ -229,7 +269,11 @@ class Gate:
                       (b"permissions-policy", b"camera=(), microphone=(), geolocation=()")]
                 if config.HTTPS:
                     h.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
-                if path.startswith("/api/"):
+                if agent_token:
+                    h[:] = [(k, v) for k, v in h if k.lower() != b"cache-control"]
+                    await run_in_threadpool(agents.log_request, agent_token, method, agent_route, message["status"])
+                    audited = True
+                if agent_token or path.startswith("/api/"):
                     h.append((b"cache-control", b"no-store"))
                 elif message.get("status", 200) >= 300 and not any(k.lower() == b"cache-control" for k, _ in h):
                     # redirects and errors are never kept by a CDN: a "not found" for a clip that is still being
@@ -248,6 +292,10 @@ class Gate:
                 if quick is not None:
                     return await JSONResponse(quick)(scope, receive, send_with_headers)
             await self.inner(scope, receive, send_with_headers)
+        except Exception:
+            if agent_token and not audited:
+                await run_in_threadpool(agents.log_request, agent_token, method, agent_route, 500)
+            raise
         finally:
             ctx._uid.reset(token)
 
@@ -320,9 +368,22 @@ def _from_cdn(addr: str) -> bool:
 
 
 # Private and local addresses: the only places a reverse proxy in front of PeakCut can sit.
-_PROXY_CIDRS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
-                "::1/128", "fc00::/7", "fe80::/10")
-_PROXY_RANGES = [ipaddress.ip_network(r) for r in _PROXY_CIDRS]
+_PRIVATE_PROXY_CIDRS = (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
+)
+
+
+def _cidrs(setting: str, default=()):
+    entries = config.env(setting, "").replace(",", " ").split() or default
+    try:
+        return tuple(ipaddress.ip_network(entry) for entry in entries)
+    except ValueError as e:
+        raise ValueError(f"{setting} must contain IP addresses or CIDRs: {e}") from e
+
+
+_PROXY_RANGES = _cidrs("PEAKCUT_TRUSTED_PROXY_CIDRS", _PRIVATE_PROXY_CIDRS)
+_FORWARDED_HTTPS_PEERS = _cidrs("PEAKCUT_TRUSTED_HTTPS_PEERS")
 
 
 def _trust_proxy() -> bool:
@@ -340,12 +401,32 @@ def _valid_ip(text: str) -> str:
     return str(ip)
 
 
-def _from_proxy(addr: str) -> bool:
+def _in_networks(addr: str, networks) -> bool:
     clean = _valid_ip(addr)
     if not clean:
         return False
     ip = ipaddress.ip_address(clean)
-    return any(ip in n for n in _PROXY_RANGES)
+    return any(ip in network for network in networks)
+
+
+def _from_proxy(addr: str) -> bool:
+    return _in_networks(addr, _PROXY_RANGES)
+
+
+def _forwarded_peer(request: Request) -> str:
+    # The last entry is the peer the proxy saw. Earlier entries can be supplied by the caller.
+    fwd = ",".join(request.headers.getlist("x-forwarded-for"))
+    return _valid_ip(fwd.rsplit(",", 1)[-1].strip())
+
+
+def _forwarded_https(request: Request) -> bool:
+    direct = request.client.host if request.client else ""
+    if not _trust_proxy() or not _from_proxy(direct):
+        return False
+    if [v.strip().lower() for v in request.headers.getlist("x-forwarded-proto")] != ["https"]:
+        return False
+    # A proxy that preserves the outer scheme can be pinned to the TLS terminator directly in front of it.
+    return not _FORWARDED_HTTPS_PEERS or _in_networks(_forwarded_peer(request), _FORWARDED_HTTPS_PEERS)
 
 
 def _ip(request: Request) -> str:
@@ -358,9 +439,8 @@ def _ip(request: Request) -> str:
     visitor, so only the last entry is believed, and only when the connection came from a proxy on a private address."""
     direct = request.client.host if request.client else ""
     peer = direct
-    fwd = ",".join(request.headers.getlist("x-forwarded-for"))
-    if _trust_proxy() and fwd and _from_proxy(direct):
-        peer = _valid_ip(fwd.rsplit(",", 1)[-1].strip()) or direct
+    if _trust_proxy() and _from_proxy(direct):
+        peer = _forwarded_peer(request) or direct
     named = config.env("PEAKCUT_CLIENT_IP_HEADER")
     if named and request.headers.get(named) and _from_cdn(peer):
         return _valid_ip(request.headers[named].split(",")[0].strip()[:64]) or peer
@@ -374,8 +454,11 @@ def _from_here(req, must_say=False) -> bool:
     fake that mark. Comparing the page's address with the address the request arrived at is only the fallback,
     because that comparison goes wrong when something in between rewrites either of them (a proxy, an antivirus
     web shield, a browser extension), which made every save fail with "Cross-site requests are not allowed"."""
-    if (req.headers.get("sec-fetch-site") or "").lower() == "same-origin":
+    site = (req.headers.get("sec-fetch-site") or "").lower()
+    if site == "same-origin":
         return True
+    if site == "cross-site":
+        return False
     origin = (req.headers.get("origin") or "").rstrip("/").lower()
     if not origin:
         return not must_say
@@ -405,13 +488,13 @@ def _confirmed(uid: str) -> bool:
     try:
         return auth.is_verified(uid)
     except Exception:  # noqa: BLE001 - can't tell right now: let them in rather than lock everyone out
-        return True
+        return not config.PRIVATE_ACCOUNTS
 
 
 def _admin(request: Request):
     """The signed-in admin, read from the database for this very request. Anyone else gets "not found"."""
     u = getattr(request.state, "user", None)
-    if not u or not u.is_admin or u.disabled:
+    if not u or not u.is_admin or u.disabled or getattr(request.state, "agent_token", None):
         raise HTTPException(404)
     return u
 
@@ -433,7 +516,9 @@ _LANDING: dict = {}
 
 
 @app.get("/")
-def landing():
+def landing(request: Request):
+    if config.PRIVATE_ACCOUNTS:
+        return RedirectResponse("/app" if _me(request) else "/login", 303)
     f = WEB / "landing.html"
     m = f.stat().st_mtime
     if _LANDING.get("m") != m:
@@ -456,6 +541,8 @@ def sitemap():
     day = time.strftime("%Y-%m-%d")
     pages = [("/", "1.0", "weekly"), ("/signup", "0.8", "monthly"), ("/login", "0.4", "monthly"), ("/terms", "0.3", "yearly"),
              ("/privacy", "0.3", "yearly"), ("/acceptable-use", "0.2", "yearly")]
+    if not config.ALLOW_SIGNUP:
+        pages = [p for p in pages if p[0] != "/signup"]
     body = "".join(f"<url><loc>{config.PUBLIC_URL}{u}</loc><lastmod>{day}</lastmod><changefreq>{c}</changefreq>"
                    f"<priority>{p}</priority></url>" for u, p, c in pages)
     return Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
@@ -464,7 +551,9 @@ def sitemap():
 
 @app.get("/login")
 @app.get("/signup")
-def auth_page():
+def auth_page(request: Request):
+    if request.url.path == "/signup" and not config.ALLOW_SIGNUP:
+        return RedirectResponse("/login", 303)
     return _page("auth.html", shared=True)
 
 
@@ -571,6 +660,8 @@ def update_install(request: Request):
 @app.put("/api/update/auto")
 def update_auto(request: Request, body: dict = Body(...)):
     _admin(request)
+    if not updates.ON:
+        raise HTTPException(409, "Updates are managed by the server operator.")
     updates.set_auto(bool(body.get("on")))
     return updates.state()
 
@@ -587,7 +678,9 @@ def healthz(request: Request):
         c.execute(sa.text("select 1"))
     # From inside the server only (no proxy in between): what is running, so a restart is never done blind. Loading
     # the job files in another process can't tell: it reads every live recording as already paused.
-    if request.client and request.client.host in ("127.0.0.1", "::1") and not request.headers.get("x-forwarded-for"):
+    local_request = (request.client and request.client.host in ("127.0.0.1", "::1")
+                     and not request.headers.get("x-forwarded-for"))
+    if local_request and (not config.PRIVATE_ACCOUNTS or request.url.hostname in ("127.0.0.1", "::1", "localhost")):
         busy = [j for j in jobs.all_jobs() if j["status"] in ("queued", "running")]
         return {"ok": True, "live": len(live.active()), "videos": len(busy),
                 "clips_waiting": sum(1 for j in jobs.all_jobs() for k in j.get("clips", []) if k.get("status") in ("queued", "rendering"))}
@@ -617,11 +710,14 @@ def favicon():
 @app.get("/api/public")
 def public_config():
     from . import mailer
-    return {"google": auth.google_ready(), "mail": mailer.ready(), "verify_email": config.VERIFY_EMAIL}
+    return {"google": auth.google_ready(), "mail": mailer.ready(), "verify_email": config.VERIFY_EMAIL, "allow_signup": config.ALLOW_SIGNUP}
 
 
 def _signed_in(request: Request, user, first: bool, redirect=None):
-    token = auth.start_session(user.id, _ip(request), request.headers.get("user-agent", ""))
+    try:
+        token = auth.start_session(user.id, _ip(request), request.headers.get("user-agent", ""), expected=user)
+    except auth.AuthError as e:
+        raise HTTPException(401, str(e)) from e
     resp = RedirectResponse(redirect, 303) if redirect else JSONResponse({"user": auth.public(user)})
     resp.set_cookie(**auth.cookie_args(token))
     return resp
@@ -629,6 +725,8 @@ def _signed_in(request: Request, user, first: bool, redirect=None):
 
 @app.post("/api/auth/signup")
 def signup(request: Request, body: dict = Body(...)):
+    if not config.ALLOW_SIGNUP:
+        raise HTTPException(403, "Public registration is closed.")
     try:
         auth.throttle("signup:" + _ip(request), 8, 3600)
         user, first = auth.signup(str(body.get("email", "")), str(body.get("password", "")), str(body.get("name", "")))
@@ -691,9 +789,12 @@ def login(request: Request, body: dict = Body(...)):
     email = str(body.get("email", ""))
     try:
         auth.throttle("login-ip:" + _ip(request), 30, 600)
-        auth.throttle(f"login:{email.strip().lower()[:254]}:{_ip(request)}", 8, 600)
-        auth.throttle("login:" + email.strip().lower()[:254], 60, 600)
+        normalized = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        auth.throttle(f"login:{normalized}:{_ip(request)}", 8, 600)
+        auth.throttle("login:" + normalized, 60, 600)
         user = auth.login(email, str(body.get("password", "")))
+    except auth.RateLimited as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": "600"}) from e
     except auth.AuthError as e:
         raise HTTPException(400, str(e))
     if not user.is_admin and not _confirmed(user.id):
@@ -733,9 +834,13 @@ def change_password(request: Request, body: dict = Body(...)):
 
 
 @app.get("/auth/google/start")
-def google_start(next: str = "/app"):
+def google_start(request: Request, next: str = "/app"):
     if not auth.google_ready():
         raise HTTPException(404)
+    try:
+        auth.throttle("google-start:" + _ip(request), 30, 600)
+    except auth.RateLimited as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": "600"}) from e
     url, state = auth.google_url(next)
     resp = RedirectResponse(url)
     # the sign-in can only be finished by the browser that started it
@@ -835,26 +940,13 @@ def _job_slots():
 
 _create_lock = threading.Lock()      # "do I have a free slot?" and "take it" happen together, so bursts cannot slip past the limit
 _lookups = threading.BoundedSemaphore(8)   # link and channel previews running at once, whole server
-_disk: dict = {}
 
 
 def _quota():
     """Each account has a fixed amount of disk space. Measured at most once a minute."""
     if load.disk_full():
-        from . import storage
         raise HTTPException(507, storage.full_message())
-    uid = ctx.uid()
-    got = _disk.get(uid)
-    if not got or time.time() - got[0] > 60:
-        total = 0
-        for root, _dirs, files in os.walk(config.user_dir(uid)):
-            for f in files:
-                try:
-                    total += os.path.getsize(os.path.join(root, f))
-                except OSError:
-                    pass
-        got = _disk[uid] = (time.time(), total)
-    if got[1] > config.MAX_USER_GB * 1e9:
+    if storage.user_bytes(ctx.uid()) > config.MAX_USER_GB * 1e9:
         raise HTTPException(507, "Your storage is full. Delete some older videos to make room.")
 
 
@@ -1030,7 +1122,7 @@ def create_from_file(file: UploadFile = File(...), options: str = Form("{}"), cr
                 job = jobs.create({"type": "file", "path": str(tmp), "name": name}, opts, enqueue=False, creator=creator or None)
         except (ValueError, TypeError):
             raise HTTPException(400, "Those options aren't valid.")
-        _disk.pop(ctx.uid(), None)
+        storage.forget_user_size(ctx.uid())
         dest = jobs.job_dir(job["id"]) / ("source" + ext)
         shutil.move(str(tmp), dest)
     finally:
@@ -1114,7 +1206,7 @@ def upload_start(body: dict = Body(...)):
         raise HTTPException(400, "Bad file size.")
     if size > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB.")
-    if _disk.get(ctx.uid(), (0, 0))[1] + size > config.MAX_USER_GB * 1e9:
+    if storage.user_bytes(ctx.uid()) + size > config.MAX_USER_GB * 1e9:
         raise HTTPException(507, "There isn't room for this file in your storage. Delete some older videos to make room.")
     creator = str(body.get("creator") or "")
     if creator and not creators.get(creator):
@@ -1205,7 +1297,7 @@ def upload_finish(upid: str):
             jobs.delete(job["id"])
             raise HTTPException(507, "There wasn't room to save this file. Delete some older videos and try again.")
         shutil.rmtree(d, ignore_errors=True)
-    _disk.pop(ctx.uid(), None)
+    storage.forget_user_size(ctx.uid())
     job["source"]["path"] = str(dest)
     jobs.enqueue(job)
     return jobs.public(job)
@@ -1386,7 +1478,9 @@ def clips_zip(ids: str = ""):
 
 
 @app.delete("/api/creators/{cid}")
-def delete_creator(cid: str, keep_videos: int = 0):
+def delete_creator(cid: str, keep_videos: int = 0, request: Request = None):
+    if request and request.state.agent_token and keep_videos != 1:
+        raise HTTPException(403, "Agent tokens must keep the creator's videos and clips.")
     _throttle("cdel:" + ctx.uid(), 30, 600)
     try:
         r = account.delete_creator(cid, keep_videos=bool(keep_videos))
@@ -2090,13 +2184,30 @@ def campaign_logo_file(cid: str, key: str):
     return FileResponse(f, media_type=kinds.get(f.suffix.lower(), "application/octet-stream"), headers={"Cache-Control": "private, no-cache"})
 
 
+def _agent_needs(request: Request, scope: str):
+    token = request.state.agent_token
+    if token and not agents.permits(token, scope):
+        raise HTTPException(403, "This operation also needs " + scope + ".")
+
+
+def _creator_agent_fields(request: Request, body: dict):
+    if not request or not request.state.agent_token:
+        return
+    if "auto_watch" in body:
+        _agent_needs(request, "recordings:write")
+    if body.keys() & {"autopost", "accounts", "post_min_score", "post_gap_min", "daily_cap",
+                      "privacy", "campaign_use", "campaign_keys"}:
+        _agent_needs(request, "publishing:write")
+
+
 @app.get("/api/creators")
 def list_creators():
     return _creator_rows()
 
 
 @app.post("/api/creators")
-def new_creator(body: dict = Body(...)):
+def new_creator(body: dict = Body(...), request: Request = None):
+    _creator_agent_fields(request, body)
     _channel_ok(body)
     if len(creators.all_creators()) >= config.MAX_CREATORS:
         raise HTTPException(400, f"This server allows {config.MAX_CREATORS} creators per account.")
@@ -2110,7 +2221,8 @@ def new_creator(body: dict = Body(...)):
 
 
 @app.put("/api/creators/{cid}")
-def edit_creator(cid: str, body: dict = Body(...)):
+def edit_creator(cid: str, body: dict = Body(...), request: Request = None):
+    _creator_agent_fields(request, body)
     _throttle("cedit:" + ctx.uid(), 60, 600)
     _channel_ok(body)
     try:
@@ -2183,6 +2295,27 @@ def clip_now(jid: str, body: dict = Body(...)):
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+@app.get("/api/recordings")
+def recordings():
+    return [jobs.public(job) for job in jobs.list_jobs() if job["kind"] == "live"]
+
+
+@app.get("/api/resources")
+def my_resources():
+    return admins.resources(ctx.uid())
+
+
+@app.get("/api/server/resources")
+def server_resources(request: Request):
+    if not request.state.agent_token:
+        _admin(request)
+    return {"load": load.state(), "workers_running": jobs.running_now(), "jobs_waiting": jobs.waiting_total(),
+            "active_recordings": len(live.active()),
+            "limits": {"job_workers": config.JOB_WORKERS, "live_total": config.MAX_LIVE_TOTAL,
+                       "live_per_user": config.MAX_LIVE_PER_USER, "upload_mb": config.MAX_UPLOAD_MB,
+                       "min_free_ram_gb": load.MIN_FREE_RAM_GB}}
 
 
 # ================================================================ AI usage
@@ -2321,7 +2454,12 @@ def get_settings():
 
 
 @app.put("/api/settings")
-def put_settings(body: dict = Body(...)):
+def put_settings(body: dict = Body(...), request: Request = None):
+    if request and request.state.agent_token:
+        if body.keys() - {"paused", "day_limit", "digest_hour"}:
+            raise HTTPException(403, "Agent tokens can change only paused, day_limit and digest_hour.")
+        if body.keys() & {"paused", "day_limit"}:
+            _agent_needs(request, "publishing:write")
     try:
         accounts.save_settings(body)
     except (ValueError, TypeError) as e:
@@ -2409,14 +2547,12 @@ def _on_this_computer(request: Request) -> bool:
 
 @app.get("/api/storage")
 def storage_get(request: Request):
-    from . import storage
     _admin(request)
     return storage.info(_on_this_computer(request))
 
 
 @app.post("/api/storage/open")
 def storage_open(request: Request):
-    from . import storage
     _admin(request)
     if not _on_this_computer(request):
         raise HTTPException(400, "The folder can only be opened on the computer PeakCut runs on.")
@@ -2429,7 +2565,6 @@ def storage_open(request: Request):
 
 @app.post("/api/storage/pick")
 def storage_pick(request: Request):
-    from . import storage
     _admin(request)
     if not _on_this_computer(request):
         raise HTTPException(400, "Type the folder's path instead: a folder window can only be shown on the computer PeakCut runs on.")
@@ -2438,7 +2573,6 @@ def storage_pick(request: Request):
 
 @app.put("/api/storage")
 def storage_put(request: Request, body: dict = Body(...)):
-    from . import storage
     _admin(request)
     try:
         if body.get("cancel"):
@@ -2563,6 +2697,62 @@ def admin_disable(request: Request, uid: str, body: dict = Body(...)):
         raise HTTPException(e.status, str(e))
 
 
+@app.post("/api/admin/users", status_code=201)
+def admin_create_user(request: Request, body: dict = Body(...)):
+    actor = _admin(request)
+    if not config.ACCOUNTS:
+        raise HTTPException(409, "Enable accounts to create users.")
+    try:
+        return admins.create_user(str(body.get("email") or ""), str(body.get("name") or ""),
+                                  str(body.get("password") or ""), body.get("role", "user"), actor)
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    except admins.Refused as e:
+        raise HTTPException(e.status, str(e)) from e
+
+
+@app.get("/api/admin/agent-tokens")
+def admin_agent_tokens(request: Request):
+    _admin(request)
+    return agents.inventory()
+
+
+@app.post("/api/admin/agent-tokens", status_code=201)
+def admin_issue_token(request: Request, body: dict = Body(...)):
+    actor = _admin(request)
+    if not config.ACCOUNTS:
+        raise HTTPException(409, "Enable accounts to issue an agent token.")
+    try:
+        with db.engine.begin() as c:
+            db.lock_writes(c)
+            if body.get("user_id"):
+                uid = _uid_ok(str(body["user_id"]))
+            else:
+                email = str(body.get("email") or "").strip().lower()[:254]
+                uid = c.execute(sa.select(db.users.c.id).where(db.users.c.email == email)).scalar()
+            if not uid:
+                raise auth.AuthError("Choose an active PeakCut account.")
+            result = agents.issue(c, uid, body.get("name"), body.get("role"), body.get("scopes"), body.get("days"))
+            admins._log(c, actor.id, "agent:issue", uid, result["id"])
+        return result
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/admin/agent-tokens/{tid}/revoke")
+def admin_revoke_token(request: Request, tid: str):
+    actor = _admin(request)
+    if not re.fullmatch(r"[0-9a-f]{32}", tid):
+        raise HTTPException(404)
+    t = db.agent_tokens.c
+    with db.engine.begin() as c:
+        uid = c.execute(db.agent_tokens.update().where(t.id == tid, t.revoked_at.is_(None))
+                        .values(revoked_at=time.time()).returning(t.user_id)).scalar()
+        if uid:
+            admins._log(c, actor.id, "agent:revoke", uid, tid)
+    return {"ok": True}
+
+
 @app.post("/api/admin/users/{uid}/delete")
 def admin_delete_user(request: Request, uid: str, body: dict = Body(...)):
     me_ = _admin(request)
@@ -2571,6 +2761,8 @@ def admin_delete_user(request: Request, uid: str, body: dict = Body(...)):
         raise HTTPException(404, "No such account")
     if target.id == me_.id:
         raise HTTPException(400, "You can't delete your own account from here.")
+    if target.is_admin:
+        raise HTTPException(400, "Change the account to a user before deleting it.")
     if str(body.get("confirm") or "").strip().lower() != target.email.lower():
         raise HTTPException(400, "Type the account's email address exactly to confirm.")
     try:
@@ -2580,6 +2772,21 @@ def admin_delete_user(request: Request, uid: str, body: dict = Body(...)):
     with db.engine.begin() as c:
         admins._log(c, me_.id, "delete", target.id, "account deleted")
     return {"ok": True}
+
+
+@app.post("/api/admin/users/{uid}/{action}")
+def admin_change_user(request: Request, uid: str, action: str, body: dict = Body(...)):
+    actor = _admin(request)
+    if action not in ("role", "password", "sessions"):
+        raise HTTPException(404)
+    if action == "password" and not isinstance(body.get(action), str):
+        raise HTTPException(400, "Enter a new password.")
+    try:
+        return admins.change_user(actor, _uid_ok(uid), action, body.get(action))
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    except admins.Refused as e:
+        raise HTTPException(e.status, str(e)) from e
 
 
 def _wait_for_port(seconds: int = 40):
@@ -2614,10 +2821,10 @@ def main():
         # restart by itself whenever the server code changes (pages in web/ never need a restart)
         uvicorn.run("studio.server:app", host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, reload=True,
                     reload_dirs=[str(config.ROOT / "studio")], reload_includes=["*.py"],
-                    proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
+                    proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=[str(network) for network in _PROXY_RANGES], **tls)
         return
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096,
-                proxy_headers=_trust_proxy(), forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
+                proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=[str(network) for network in _PROXY_RANGES], **tls)
 
 
 if __name__ == "__main__":
