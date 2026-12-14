@@ -152,6 +152,12 @@ STATIC_MIN_SECONDS = float(env("PEAKCUT_STATIC_MIN_SECONDS", "6"))
 # How long one AI answer may take on a live stream. It is short on purpose: while the AI thinks, the
 # recording carries on, so a slow answer costs a check, not the stream.
 LIVE_AI_TIMEOUT = float(env("PEAKCUT_LIVE_AI_TIMEOUT", "45"))
+# The language of what a clip says and what it is posted with, before anyone picks one in the dashboard.
+# "auto" keeps the old behaviour: the language of the video. A server that always wants English sets all three to
+# "en" (see docs/homeserver.md); a streamer or a single video can still pick something else.
+DEFAULT_CAP_LANG = env("PEAKCUT_DEFAULT_CAP_LANG", "auto")
+DEFAULT_HOOK_LANG = env("PEAKCUT_DEFAULT_HOOK_LANG", "auto")
+DEFAULT_METADATA_LANG = env("PEAKCUT_DEFAULT_METADATA_LANG", "auto")
 # Ollama answers only as many questions at once as it has slots (OLLAMA_NUM_PARALLEL, 4 unless it was set otherwise).
 # On a live stream PeakCut waits for one of those slots itself, and only while enough time would still be left for
 # the answer (an answer from a model on this machine takes 20 to 35 seconds). Ordinary videos never wait for a slot.

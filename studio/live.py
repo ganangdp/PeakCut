@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from . import (adskip, ai, alerts, auth, brain, capture, config, creators, ctx, facecam, games, hashtags, jobs, load, media,
-               render, review, transcribe, usage)
+               outlang, render, review, transcribe, usage)
 
 # ":username!user@host PRIVMSG #channel :the message"
 _NICK = re.compile(r"(?m)^:([A-Za-z0-9_]{2,25})!")
@@ -765,6 +765,7 @@ class Session:
                 self._review_check(*window)
             return
         st = self.settings
+        langs = outlang.for_job(self.job)
         every = int(st.get("ai_every_min", 1)) or 1
         if window:                    # just the stretch around a jump, or around someone saying "clip"
             ws, now = max(0.0, window[0]), window[1]
@@ -791,7 +792,7 @@ class Session:
         try:
             cands, tok = brain.judge_transcript(win, ws, now, title, up, st["min_len"], st["max_len"], self.job["clips"],
                                                 n=1 if every <= 2 else 2, must=must, focus=st.get("focus", ""),
-                                                game=self._game(), timeout=config.LIVE_AI_TIMEOUT)  # Auto (0) asks for one
+                                                game=self._game(), timeout=config.LIVE_AI_TIMEOUT, out_lang=langs)  # Auto (0) asks for one
         except Exception as e:  # noqa: BLE001
             self.job["ai"]["last_error"] = str(e)[-200:]
             return self._verdict(verdict, "AI error: " + str(e)[-80:])
@@ -877,6 +878,7 @@ class Session:
         """Look over one batch (pictures and words), then look closely at the one moment picked. A clip is made
         only when both looks approve it. Nothing else makes one: no loudness fallback and no forced clip."""
         st, gen = dict(self.settings), self.review_gen
+        langs = outlang.for_job(self.job)
         if self._review_dropped(gen):
             return
         verdict = {"t": round(end), "transcript": None, "reaction": None, "trigger": "Buffered review"}
@@ -924,7 +926,7 @@ class Session:
                     return
                 clip, tok = brain.review_buffer(words, start, end, pictures, title, up, st["min_len"], st["max_len"],
                                                 st["min_score"], game, focus, timeout,
-                                                taken=self.job["clips"] + self.review_no, usable=usable)
+                                                taken=self.job["clips"] + self.review_no, usable=usable, out_lang=langs)
                 self.checks += 1
                 self.tokens += tok
                 if clip:
@@ -999,12 +1001,13 @@ class Session:
                         self.manual.append({"start": max(0.0, t - 30), "end": t + 2, "why": f'Someone said "{p}"'})
 
     def _manual_step(self):
+        langs = outlang.for_job(self.job)
         for req in [m for m in self.manual if m["end"] <= self.t_done or self.ended]:
             text = " ".join(w["w"] for w in self.words if req["start"] <= w["s"] <= req["end"])
             usage.set_context(self.job["creator"], self.job["title"] or "Live stream")
             try:
                 c = brain.describe(text, self.job["title"], self.job["uploader"], game=self._game(),
-                                   timeout=config.LIVE_AI_TIMEOUT)
+                                   timeout=config.LIVE_AI_TIMEOUT, out_lang=langs)
             except Exception as e:  # noqa: BLE001
                 # Someone asked for this clip by hand. A slow or broken AI costs it its hook, not the clip.
                 self.job["ai"]["last_error"] = str(e)[-200:]
@@ -1024,8 +1027,12 @@ class Session:
             c.update(look=self.settings["look"], template=self.settings.get("template", ""))
         if self.job["options"].get("hook_text"):      # the person's own big text, in place of the AI's
             c["hook"] = self.job["options"]["hook_text"]
+            c["hook_edited"] = True
+        hook_lang = outlang.for_job(self.job)["hook_lang"]
+        c["hook_script"] = hook_lang if hook_lang in ("hi", "ur") else ""
         if self.job["options"].get("description_text"):
             c["description"], c["fixed_description"] = self.job["options"]["description_text"], True
+            c["text_edited"] = True
         else:
             hashtags.apply(c, self.words, self.job.get("title", ""), self.job.get("uploader", ""), self._game())
         with self.lock:

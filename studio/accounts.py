@@ -24,7 +24,9 @@ _states: dict = {}   # one-time values for the connect redirects: state -> (user
 
 SECRET_KEYS = ("discord_webhook", "telegram_token")
 SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat": "", "paused": False,
-                    "digest_hour": 8, "last_digest": "", "tour_done": False, "os_seen": False, "rated": False, "day_limit": 3}
+                    "digest_hour": 8, "last_digest": "", "tour_done": False, "os_seen": False, "rated": False, "day_limit": 3,
+                    # output language defaults for this account: "" uses the server's PEAKCUT_DEFAULT_*_LANG
+                    "cap_lang": "", "hook_lang": "", "metadata_lang": ""}
 
 YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IG = "https://graph.instagram.com"
@@ -283,6 +285,11 @@ def save_settings(patch: dict) -> dict:
                 v = max(0, min(23, int(v)))
             elif k == "day_limit":
                 v = max(1, min(20, int(v)))  # most posts the schedule takes on one day
+            elif k in ("cap_lang", "hook_lang", "metadata_lang"):
+                from . import outlang
+                if not outlang.known(v):
+                    raise ValueError("That isn't a language PeakCut can write in.")
+                v = outlang.normalize(v)
             else:
                 v = str(v).strip()[:300]
                 if k == "discord_webhook" and v and not v.startswith("https://discord.com/api/webhooks/"):

@@ -1,5 +1,6 @@
 """Talking to the AI service. You bring your own key, and choose the service and model in the dashboard
 (the AI page) or in .env. What is saved from the dashboard is kept in ai.json in the data folder and wins.
+Each service has its own saved key/model/address; only the active service is used for calls.
 
     PEAKCUT_AI_PROVIDER   gemini | openai | xai | groq | openrouter | anthropic | ollama | custom
     PEAKCUT_AI_MODELS     one or more model ids, comma separated, tried in this order
@@ -20,11 +21,15 @@ These optional .env settings only apply while the service is the one .env names:
     PEAKCUT_AI_FIX_THINKING   Gemini thinking budget (a number) or level (a word) for those
     PEAKCUT_AI_TIMING_MODEL   Gemini speech-to-text model that times every word in any language (off when empty)"""
 import base64
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
+from pathlib import Path
 
 import httpx
 
@@ -69,7 +74,7 @@ def _file():
 
 
 def _from_dashboard() -> dict:
-    """What was saved from the dashboard, read again only when the file changes."""
+    """The raw ai.json content, read again only when the file changes."""
     f = _file()
     try:
         at = f.stat().st_mtime_ns
@@ -84,26 +89,155 @@ def _from_dashboard() -> dict:
     return _saved["data"]
 
 
+def _norm_provider(v) -> str:
+    p = str(v or "").strip().lower()
+    return ALIASES.get(p, p)
+
+
+def _endpoint(provider_id: str, base: str = "") -> str:
+    """The address a request would really go to, for tying a saved secret to the endpoint it was given for."""
+    default = PROVIDERS.get(provider_id, ("", "", "", "", ""))[1]
+    return (str(base or "").strip().rstrip("/") or default).rstrip("/")
+
+
+def _env_key_for(provider_id: str, base: str = "") -> str:
+    """The .env key only for the service and endpoint it was set for. A saved secret never makes it available
+    to another service or another host."""
+    if _norm_provider(config.AI_PROVIDER) != provider_id:
+        return ""
+    key = config.ai_key()
+    if not key:
+        return ""
+    return key if _endpoint(provider_id, base) == _endpoint(provider_id, config.AI_BASE_URL) else ""
+
+
+def _clean_record(r) -> dict:
+    """One saved provider record: models, address, key (a string, "" after explicit removal, or None when the legacy
+    file had no key field at all)."""
+    r = r if isinstance(r, dict) else {}
+    models = r.get("models")
+    models = [str(m).strip()[:120] for m in models if str(m).strip()][:5] if isinstance(models, list) else []
+    base = str(r.get("base_url") or "").strip().rstrip("/")[:300]
+    key = None if ("key" not in r or r.get("key") is None) else str(r.get("key") or "").strip()[:400]
+    return {"models": models, "base_url": base, "key": key}
+
+
+def _store() -> tuple:
+    """(active provider, per-provider records). A file saved by an older version has one flat record; it is read as
+    that provider's record, preserving the active provider and everything in it. New files also keep the active
+    fields at the top level for older readers."""
+    raw = _from_dashboard()
+    provs = {}
+    if isinstance(raw.get("providers"), dict):
+        for k, v in raw["providers"].items():
+            p = _norm_provider(k)
+            if p in PROVIDERS:
+                provs[p] = _clean_record(v)
+    active = _norm_provider(raw.get("provider"))
+    if active not in PROVIDERS:
+        active = ""
+    if active and active not in provs and any(k in raw for k in ("models", "base_url", "key")):
+        top = {"models": raw.get("models"), "base_url": raw.get("base_url")}
+        if "key" in raw:
+            top["key"] = raw.get("key")
+        provs[active] = _clean_record(top)
+    return active, provs
+
+
+def _write_store(data: dict) -> None:
+    """Write ai.json atomically: a random temporary file is mode 0600 before any secret is written to it."""
+    f = _file()
+    fd, name = tempfile.mkstemp(prefix=".ai-", suffix=".tmp", dir=str(f.parent))
+    tmp = Path(name)
+    try:
+        os.chmod(tmp, 0o600)
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1
+        with fh:
+            json.dump(data, fh)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        os.replace(tmp, f)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(f, 0o600)
+    except OSError:
+        pass
+    _saved["at"] = None
+
+
+def _mirror(provider_id: str, rec: dict, provs: dict) -> dict:
+    """The file to write: per-provider records plus the active record at the top level for compatibility."""
+    key = rec.get("key")
+    return {"provider": provider_id, "models": list(rec.get("models") or []), "base_url": rec.get("base_url") or "",
+            "key": key if isinstance(key, str) else "", "providers": provs}
+
+
 def current() -> dict:
-    """Provider, models, address and key: what the dashboard saved, or else what .env says."""
-    d = _from_dashboard()
-    p = str(d.get("provider") or config.AI_PROVIDER or "").strip().lower()
-    return {"provider": ALIASES.get(p, p),
-            "models": list(d["models"]) if d.get("provider") else list(config.AI_MODELS),
-            "base_url": (str(d.get("base_url") or "") if d.get("provider") else config.AI_BASE_URL).rstrip("/"),
-            "key": str(d["key"]) if d.get("provider") and "key" in d else config.ai_key()}
+    """Provider, models, address and key actually used now: the active saved record, or else .env. The active
+    provider is the only one used for generation."""
+    active, provs = _store()
+    if active and active in PROVIDERS:
+        rec = provs.get(active) or {"models": [], "base_url": "", "key": ""}
+        base = rec.get("base_url") or ""
+        key = rec.get("key")
+        if key is None:                 # legacy record with no key field: .env only for this provider and endpoint
+            key = _env_key_for(active, base)
+        return {"provider": active, "models": list(rec.get("models") or []), "base_url": base, "key": str(key or "")}
+    p = _norm_provider(config.AI_PROVIDER)
+    return {"provider": p, "models": list(config.AI_MODELS), "base_url": config.AI_BASE_URL.rstrip("/"),
+            "key": config.ai_key()}
+
+
+_request_cfg = contextvars.ContextVar("peakcut_ai_request", default=None)
+
+
+def _cfg() -> dict:
+    """The settings of the request being made, or the current dashboard settings outside a request."""
+    return _request_cfg.get() or current()
+
+
+@contextlib.contextmanager
+def _request_scope():
+    """One provider/base/key snapshot for a whole outbound request: a dashboard switch halfway through cannot
+    change the address, credentials or error redaction of a request already in flight."""
+    token = _request_cfg.set(current())
+    try:
+        yield _request_cfg.get()
+    finally:
+        _request_cfg.reset(token)
 
 
 def provider() -> str:
-    return current()["provider"]
+    return _cfg()["provider"]
 
 
 def models() -> list:
-    return current()["models"]
+    return _cfg()["models"]
 
 
 def key() -> str:
-    return current()["key"]
+    return _cfg()["key"]
 
 
 def label() -> str:
@@ -111,30 +245,47 @@ def label() -> str:
 
 
 def base_url() -> str:
-    c = current()
+    c = _cfg()
     return c["base_url"] or PROVIDERS.get(c["provider"], ("", ""))[1]
 
 
 def ready() -> bool:
-    c = current()
+    c = _cfg()
     return bool(c["provider"] in PROVIDERS and c["models"] and base_url() and (c["key"] or c["provider"] in NO_KEY))
 
 
 def public() -> dict:
-    """What the settings page may see. The key itself never leaves the server: only whether there is one, and
-    its last four characters so the owner can tell which key it is."""
+    """What the settings page may see. A full key never leaves the server: only whether a service has one and its
+    last four characters, so each saved provider can be recognised on its own."""
     c = current()
+    active, provs = _store()
+    rows = []
+    for k, v in PROVIDERS.items():
+        rec = provs.get(k)
+        if rec is not None:
+            saved, models_, base = True, list(rec.get("models") or []), rec.get("base_url") or ""
+            kv = rec.get("key")
+            if kv is None:
+                kv = _env_key_for(k, base)
+        else:
+            saved, models_, base, kv = False, [], "", _env_key_for(k, "")
+        has_key = bool(kv)
+        rows.append({"id": k, "label": v[0], "address": v[1], "needs_key": k not in NO_KEY, "key_url": v[3],
+                     "example": v[4], "saved": saved, "has_key": has_key,
+                     "key_saved": bool(rec is not None and isinstance(rec.get("key"), str) and rec.get("key")),
+                     "key_hint": kv[-4:] if len(kv) >= 12 else "", "models": models_, "base_url": base})
+    active_rec = provs.get(active) or {}
     return {"provider": c["provider"], "models": c["models"], "base_url": c["base_url"], "has_key": bool(c["key"]),
+            "key_saved": bool(isinstance(active_rec.get("key"), str) and active_rec.get("key")),
             "key_hint": c["key"][-4:] if len(c["key"]) >= 12 else "", "ready": ready(), "label": label(),
-            "saved_here": bool(_from_dashboard().get("provider")),
-            "providers": [{"id": k, "label": v[0], "address": v[1], "needs_key": k not in NO_KEY, "key_url": v[3], "example": v[4]}
-                          for k, v in PROVIDERS.items()]}
+            "saved_here": bool(active and active in provs), "providers": rows}
 
 
 def save(provider_id: str, model_ids, address: str = "", new_key=None) -> dict:
-    """Save the choice made in the dashboard. `new_key` None keeps the key that is already there (the page never
-    has it to send back); an empty string removes it."""
-    p = ALIASES.get(str(provider_id or "").strip().lower(), str(provider_id or "").strip().lower())
+    """Save the choice made in the dashboard for one provider, making it the active one. `new_key` None (or blank
+    from the page) keeps that provider's already-saved key when it belongs to the same endpoint; another provider's
+    key is never reused, and an empty key never replaces a saved secret. Explicit removal is remove_key()."""
+    p = _norm_provider(provider_id)
     if p not in PROVIDERS:
         raise ValueError("Choose one of the AI services in the list.")
     if isinstance(model_ids, str):
@@ -148,48 +299,92 @@ def save(provider_id: str, model_ids, address: str = "", new_key=None) -> dict:
     if address and not re.fullmatch(r"https?://[^\s]+", address):
         raise ValueError("The address has to start with http:// or https://")
     if p == "custom" and not address:
-        raise ValueError("A custom service needs its address, for example http://127.0.0.1:1234/v1")
-    old = current()
-    k = old["key"] if new_key is None and old["provider"] == p else str(new_key or "").strip()[:400]
-    if not k and p not in NO_KEY:
-        raise ValueError("Paste the key for this service.")
+        raise ValueError("A custom service needs an address, for example http://127.0.0.1:1234/v1")
+    if new_key is not None and not str(new_key).strip():
+        new_key = None                  # blank means "keep the saved key"; removal is remove_key()
     with _lock:
-        f = _file()
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"provider": p, "models": ms, "base_url": address, "key": k}), encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o600)        # the key is only for whoever runs the server
-        except OSError:
-            pass
-        tmp.replace(f)
-        _saved["at"] = None
+        active, provs = _store()
+        old = provs.get(p)
+        old_key = old.get("key") if old is not None else None
+        same_endpoint = old is not None and _endpoint(p, old.get("base_url") or "") == _endpoint(p, address)
+        if new_key is not None:
+            k = str(new_key).strip()[:400]
+            if not k and p not in NO_KEY:
+                raise ValueError("Paste the key for this service.")
+            key_value = k
+        elif p in NO_KEY:
+            key_value = old_key if same_endpoint and old_key is not None else ""
+        elif old is not None and same_endpoint:
+            if old_key is None:
+                if not _env_key_for(p, address):
+                    raise ValueError("Paste the key for this service.")
+                key_value = None
+            elif not old_key:
+                raise ValueError("Paste the key for this service.")
+            else:
+                key_value = old_key
+        else:
+            if _env_key_for(p, address):
+                key_value = None
+            else:
+                raise ValueError("Paste the key for this service.")
+        provs[p] = {"models": ms, "base_url": address, "key": key_value}
+        _write_store(_mirror(p, provs[p], provs))
     return public()
 
 
-def remove_key() -> dict:
-    """Forget the key. The service and model stay chosen; an empty key is saved, so one in .env isn't used either."""
-    c = current()
+def remove_key(provider_id=None) -> dict:
+    """Forget the key for one provider only (the selected one, or the active one). The provider's model and address
+    stay. An empty key is kept in the record, so .env and old fields cannot bring the removed key back."""
     with _lock:
-        f = _file()
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"provider": c["provider"], "models": c["models"], "base_url": c["base_url"], "key": ""}), encoding="utf-8")
-        tmp.replace(f)
-        _saved["at"] = None
-        _checked.clear()
+        active, provs = _store()
+        p = _norm_provider(provider_id) if provider_id is not None else (active or _norm_provider(config.AI_PROVIDER))
+        if p not in PROVIDERS:
+            raise ValueError("Choose one of the AI services in the list.")
+        if not active and p == _norm_provider(config.AI_PROVIDER):
+            active = p
+        old = provs.get(p)
+        if old is None:
+            if p == active:
+                c = current()
+                old = {"models": list(c["models"]), "base_url": c["base_url"], "key": ""}
+            else:
+                old = {"models": [], "base_url": "", "key": ""}
+        rec = {**old, "key": ""}
+        provs[p] = rec
+        if active:
+            arec = provs.get(active) or rec
+            _write_store(_mirror(active, arec, provs))
+        else:
+            _write_store({"provider": "", "models": [], "base_url": "", "key": "", "providers": provs})
+    _checked.clear()
     clear_problem()
     return public()
 
 
 def list_models(provider_id=None, address=None, with_key=None) -> list:
-    """The model ids a service offers, so the settings page can show a list to pick from."""
+    """The model ids a service offers, so the settings page can show a list to pick from. A saved key is only used
+    for its own provider and endpoint; a different address needs the key typed again."""
+    active, provs = _store()
     c = current()
-    p = ALIASES.get(str(provider_id or c["provider"]).lower(), str(provider_id or c["provider"]).lower())
+    p = _norm_provider(provider_id if provider_id is not None else c["provider"])
     if p not in PROVIDERS:
         raise ValueError("Choose one of the AI services in the list.")
-    k = str(with_key or "").strip() or (c["key"] if c["provider"] == p else "")
-    base = str(address or "").strip().rstrip("/") or (c["base_url"] if c["provider"] == p else "") or PROVIDERS[p][1]
+    rec = provs.get(p)
+    saved_base = (rec.get("base_url") or "") if rec is not None else ""
+    addr = str(address or "").strip().rstrip("/")[:300]
+    base = _endpoint(p, addr or saved_base)
     if not base:
         raise ValueError("Enter the service's address first.")
+    wanted = str(with_key or "").strip()[:400]
+    if wanted:
+        k = wanted
+    elif rec is not None and rec.get("key") is not None:
+        k = (rec.get("key") or "") if _endpoint(p, saved_base) == base else ""
+    else:
+        k = _env_key_for(p, base)
+    if p not in NO_KEY and not k:
+        raise ValueError("Paste the key for this service.")
     how = PROVIDERS[p][2]
     if how == "gemini":
         r = httpx.get(base, params={"pageSize": 200}, headers={"x-goog-api-key": k}, timeout=10)
@@ -345,13 +540,13 @@ def explain(e, about: str = "") -> str:
     if isinstance(e, Busy):
         return ""
     text, low = str(e), str(e).lower()
-    who = ALIASES.get(about, about) if about else provider()      # the service being asked about
+    who = ALIASES.get(about, about) if about else getattr(e, "provider_id", None) or provider()  # the service being asked about
     service = PROVIDERS.get(who, ("The AI service",))[0]
     if who == "ollama" and isinstance(e, httpx.ReadTimeout):
         # Ollama was reached and started answering: it is running, just too slow for the work given to it
         return ("Ollama is running but answers too slowly for this many recordings at once. Record fewer streams, "
                 "pick a smaller model on the AI page, or allow a longer wait (PEAKCUT_LIVE_AI_TIMEOUT).")
-    name = (models() or ["?"])[0]
+    name = getattr(e, "model", None) or (models() or ["?"])[0]
     m = re.match(r"HTTP (\d{3})\b", text)
     status = m.group(1) if m else ""
     if is_busy(e):
@@ -399,10 +594,13 @@ def asked_wait(r) -> float | None:
 
 
 def _fail(r, model):
-    text = r.text[:300].replace(key() or "\0", "<key>")
+    c = _cfg()
+    text = r.text[:300].replace(c["key"] or "\0", "<key>")
     limited = r.status_code in (429, 503)
-    raise AIError(f"HTTP {r.status_code} {text}", wait=asked_wait(r) if limited else None,
+    err = AIError(f"HTTP {r.status_code} {text}", wait=asked_wait(r) if limited else None,
                   daily=limited and bool(re.search(r"PerDay|per day|daily", r.text or "", re.I)))
+    err.provider_id, err.model = c["provider"], model
+    raise err
 
 
 # ---------------------------------------------------------------- the schema, said in words for chat models
@@ -488,10 +686,11 @@ def call(model: str, prompt: str, schema: dict, timeout: float | None = None, te
     answer must not stop the recording. `images`: pictures shown with the question, as (bytes, type) pairs,
     for the models that can look at them. `thinking` is only understood by Gemini (a number is a thinking
     budget, a word a thinking level) and is left out for every other service."""
-    how = PROVIDERS[provider()][2]
-    if how == "gemini":
-        return _gemini(model, prompt, schema, timeout, temperature, images=images, thinking=thinking)
-    return {"openai": _openai, "anthropic": _anthropic}[how](model, prompt, schema, timeout, temperature, images=images)
+    with _request_scope():
+        how = PROVIDERS[provider()][2]
+        if how == "gemini":
+            return _gemini(model, prompt, schema, timeout, temperature, images=images, thinking=thinking)
+        return {"openai": _openai, "anthropic": _anthropic}[how](model, prompt, schema, timeout, temperature, images=images)
 
 
 # ---------------------------------------------------------------- Gemini only: hearing sound
@@ -539,36 +738,38 @@ def timing_model() -> str:
 def hear(model: str, prompt: str, audio: tuple, schema: dict, timeout: float | None = None, temperature: float = 0.4):
     """Ask a Gemini model about a stretch of sound (bytes, type): (answer, tokens sent, tokens written), or None
     when the service in use can't listen."""
-    if not can_hear() or not audio:
-        return None
-    return _gemini(model, prompt, schema, timeout, temperature, audio=audio)
+    with _request_scope():
+        if not can_hear() or not audio:
+            return None
+        return _gemini(model, prompt, schema, timeout, temperature, audio=audio)
 
 
 def word_times(audio: tuple, lang: str = "", timeout: float = 180):
     """Each word said in this sound with its start and end, from Gemini's speech-to-text model: ([{"w", "s", "e"}],
     tokens sent, tokens written), or None when there is no such model in use."""
-    model = timing_model()
-    if not model or not audio:
-        return None
-    tc = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
-    if re.fullmatch(r"[a-z]{2,3}(-[A-Za-z]{2})?", lang or ""):
-        tc["language_codes"] = [lang]
-    body = {"model": "models/" + _gem(model), "generation_config": {"transcription_config": tc},
-            "input": [{"type": "audio", "data": base64.b64encode(audio[0]).decode(), "mime_type": audio[1]}]}
-    url = os.environ.get("PEAKCUT_AI_INTERACTIONS", "").strip() or base_url().rsplit("/models", 1)[0] + "/interactions"
-    r = httpx.post(url, json=body, headers={"x-goog-api-key": key()}, timeout=timeout)
-    if r.status_code != 200:
-        _fail(r, model)
-    data = r.json()
-    u = data.get("usage") or {}
-    sent = int(u.get("total_input_tokens") or 0)
-    wrote = int(u.get("total_output_tokens") or 0) + int(u.get("total_thought_tokens") or 0)
-    num = lambda v: float(str(v or "0").rstrip("s") or 0)                                   # noqa: E731
-    found = [{"w": re.sub(r"[\x00-\x1f\x7f]+", " ", str(a.get("text") or "")).strip()[:60],
-              "s": round(num(a.get("start_offset")), 2), "e": round(num(a.get("end_offset")), 2)}
-             for step in data.get("steps") or [] for part in step.get("content") or [] for a in part.get("annotations") or []
-             if a.get("type") == "word_info" and str(a.get("text") or "").strip()]
-    return found, sent, wrote
+    with _request_scope():
+        model = timing_model()
+        if not model or not audio:
+            return None
+        tc = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
+        if re.fullmatch(r"[a-z]{2,3}(-[A-Za-z]{2})?", lang or ""):
+            tc["language_codes"] = [lang]
+        body = {"model": "models/" + _gem(model), "generation_config": {"transcription_config": tc},
+                "input": [{"type": "audio", "data": base64.b64encode(audio[0]).decode(), "mime_type": audio[1]}]}
+        url = os.environ.get("PEAKCUT_AI_INTERACTIONS", "").strip() or base_url().rsplit("/models", 1)[0] + "/interactions"
+        r = httpx.post(url, json=body, headers={"x-goog-api-key": key()}, timeout=timeout)
+        if r.status_code != 200:
+            _fail(r, model)
+        data = r.json()
+        u = data.get("usage") or {}
+        sent = int(u.get("total_input_tokens") or 0)
+        wrote = int(u.get("total_output_tokens") or 0) + int(u.get("total_thought_tokens") or 0)
+        num = lambda v: float(str(v or "0").rstrip("s") or 0)                                   # noqa: E731
+        found = [{"w": re.sub(r"[\x00-\x1f\x7f]+", " ", str(a.get("text") or "")).strip()[:60],
+                  "s": round(num(a.get("start_offset")), 2), "e": round(num(a.get("end_offset")), 2)}
+                 for step in data.get("steps") or [] for part in step.get("content") or [] for a in part.get("annotations") or []
+                 if a.get("type") == "word_info" and str(a.get("text") or "").strip()]
+        return found, sent, wrote
 
 
 def _gemini_text(data):
@@ -587,6 +788,11 @@ def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, i
     Nothing is broken by a service that cannot look at pictures, or a model that is only text: the answer
     comes back empty, or says something the caller does not understand, and the caller carries on without
     it. The picture is a JPEG, passed as base64 inside the ordinary message."""
+    with _request_scope():
+        return _see(prompt, image, timeout)
+
+
+def _see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, int, int]:
     if not ready() or not image or not models():
         return "", 0, 0
     model = models()[0]

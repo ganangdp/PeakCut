@@ -126,6 +126,19 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
 def on_clip_ready(job, clip):
     """Called once when a clip first finishes rendering. A clip made for a campaign with auto-post on goes by the
     campaign's settings (from a video, an upload or a recording alike); otherwise by its streamer's auto-post."""
+    check = clip.get("lang_check") or {}
+    if check.get("ok") is False:
+        # The person picked a language and the text did not come back in it. Nothing is posted quietly in the wrong
+        # language: it waits until the text is fixed by hand (or written again) and passes the check.
+        clip["post_held"] = True
+        clip["post_held_why"] = f"{str(check.get('why') or 'the text').capitalize()} is not in the language picked."
+        jobs.save(job)
+        if job.get("creator"):
+            creators.log(job["creator"], f"Not posted automatically: {check.get('why') or 'the text'} is not in the "
+                                        "language picked. Fix the text, then post it.")
+        return
+    clip.pop("post_held", None)
+    clip.pop("post_held_why", None)
     e = creators.campaign(None, job.get("campaign")) if job.get("campaign") else None
     ap = (e or {}).get("autopost") or {}
     if e and e.get("ready", True) and ap.get("on") and ap.get("accounts"):

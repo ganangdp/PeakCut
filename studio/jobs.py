@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, templates, transcribe, usage
+from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, outlang, quality, render, roman, safe, templates, transcribe, usage
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -111,7 +111,9 @@ on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first f
 DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "blur", "quality": 720,
             "range_start": None, "range_end": None, "captions": True, "hook_text": "", "description_text": "",
             "lang": "en",        # lang: the language spoken
-            "template": "", "cap_lang": ""}   # cap_lang: the captions' language ("" is the language spoken)
+            "template": "", "cap_lang": "", "hook_lang": "", "metadata_lang": ""}
+# cap_lang/hook_lang/metadata_lang: what the captions, the heading and the post text are written in. "" inherits the
+# streamer's or the account's setting; "auto" is the language spoken (the old behaviour). studio/outlang decides.
 
 
 LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160)}
@@ -128,6 +130,9 @@ def clean_options(options) -> dict:
             continue
         if k in ("hook_text", "description_text"):     # kept even when empty: it clears the creator's own text for this video
             out[k] = creators.clean_hook(v) if k == "hook_text" else creators.clean_description(v)
+            continue
+        if k in outlang.FIELDS:                         # "" inherits, "auto" is as spoken, else a language code
+            out[k] = outlang.normalize(v)
             continue
         if k not in DEFAULTS or v in ("", None):
             continue
@@ -151,8 +156,6 @@ def clean_options(options) -> dict:
             v = v if fetch_model.known(v) else DEFAULTS["lang"]
         elif k == "template":
             v = str(v)[:12]                      # checked when the video is created (templates.pick)
-        elif k == "cap_lang":                    # the captions' language: "" is the language spoken
-            v = v if v in brain.CAP_LANGS else ""
         else:                                    # range_start, range_end: seconds into the video
             try:
                 v = float(v)
@@ -177,7 +180,7 @@ def public(job) -> dict:
     """What the browser may see: no server paths, no owner id."""
     out = {k: v for k, v in job.items() if k not in HIDDEN}
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
-    out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "heard", "trans_words", "trans_for")}
+    out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "heard", "trans_words", "trans_for", "trans_status_for", "fixed_status")}
                     for c in job["clips"] if c.get("status") != "dropped"]
     ai = job.get("ai") or {}
     out["ai"] = {"tokens": ai.get("tokens", 0), "note": ai.get("note", ""), "used": bool(ai.get("model"))}   # never the model, never raw errors
@@ -367,7 +370,8 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     if c:
         d = creators.root(c["id"]) / ("live" if kind == "live" else "videos") / jid
         s = creators.settings_for(c, camp)          # a campaign's own result rules win over the creator's
-        base = {**DEFAULTS, **{k: s[k] for k in ("max_clips", "min_len", "max_len", "style", "layout", "captions", "lang") if k in s},
+        base = {**DEFAULTS, **{k: s[k] for k in ("max_clips", "min_len", "max_len", "style", "layout", "captions", "lang",
+                                                 "cap_lang", "hook_lang", "metadata_lang") if k in s},
                 "hook_text": creators.clean_hook(s.get("hook_text")),
                 "description_text": creators.clean_description(s.get("description_text"))}
         if s.get("focus"):
@@ -379,10 +383,13 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
             if asked["rules"].get("focus"):
                 base["focus"] = asked["rules"]["focus"]
     d.mkdir(parents=True)
-    if c:                                           # the streamer's caption language, unless the video picks its own
-        base.update(cap_lang=c.get("cap_lang") or "")
     picked = clean_options(options)
     opts = {**base, **picked}
+    # Which languages this video's captions, heading and post text are made in, worked out now and kept on the job,
+    # so a change made later (a new account default, a streamer's new pick) cannot change work already under way.
+    opts["outlang_v"] = 1
+    opts["out_lang"] = outlang.resolve(outlang.global_values(), outlang.creator_values(c),
+                                       {k: opts.get(k) for k in outlang.FIELDS})
     # the look of its clips: the template picked for this video, else the streamer's, else the account's default
     opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
     if picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
@@ -393,7 +400,7 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     if opts["min_len"] >= opts["max_len"]:
         opts["min_len"] = max(5, opts["max_len"] - 5)
     job = {"id": jid, "user": ctx.uid(), "kind": kind, "creator": creator, "dir": str(d), "created": time.time(), "source": source,
-           "options": opts, "status": "queued", "stage": "Waiting", "progress": 0.0,
+           "options": opts, "out_lang": opts["out_lang"], "status": "queued", "stage": "Waiting", "progress": 0.0,
            "title": source.get("name", ""), "uploader": "", "duration": 0, "clips": [], "error": None, "ai": {},
            # the campaign this video or recording is clipped for: the creator's campaign in use, unless one is named
            "campaign": camp}
@@ -456,6 +463,7 @@ def update_text(jid, cid, changes: dict):
     """The post text only (title, description, hashtags): saved straight away, the video is not made again."""
     job = _jobs[jid]
     clip = next(c for c in job["clips"] if c["id"] == cid)
+    changed = outlang.changed_metadata(clip, changes)
     for k, n in (("title", 100), ("description", 2000)):
         if k in changes:
             clip[k] = str(changes[k] or "")[:n]
@@ -479,6 +487,11 @@ def update_text(jid, cid, changes: dict):
             clip["draft"] = keep
         else:
             clip.pop("draft", None)
+    if changes.keys() & {"title", "description", "hashtags"}:
+        outlang.mark_edited(clip, changed)
+        outlang.verify_metadata(clip, outlang.for_job(job))
+    if "hook" in changes:
+        clip["hook_edited"] = True
     save(job)
     f = Path(job["dir"]) / "clips" / f"{cid}.json"
     if f.parent.is_dir():
@@ -574,7 +587,10 @@ def request_render(jid, cid, changes: dict):
     if new.get("layout") not in render.LAYOUTS:
         new["layout"] = DEFAULTS["layout"]
     new.pop("draft", None)
+    changed = outlang.changed_metadata(clip, changes)
     clip.update(new, status="queued")
+    outlang.mark_edited(clip, changed)
+    outlang.verify_metadata(clip, outlang.for_job(job))
     clip.pop("draft", None)
     save(job)
     _q.put(("clip", jid, cid))
@@ -594,6 +610,7 @@ def save_post_text(job, clip, changes: dict):
     """Change a clip's title, description and hashtags without making the clip again. Posting reads them
     from the clip when it uploads, so the next post (or one still waiting in the queue) uses the new text."""
     text = {k: str(changes[k] or "")[:{"title": 100, "description": 2000}[k]] for k in ("title", "description") if k in changes}
+    changed = outlang.changed_metadata(clip, changes)     # before a rebuilt hashtag line is added below
     if "hashtags" in changes:
         text["hashtags"] = clean_hashtags(changes["hashtags"])
     if clip.get("hashtags_in_description") and not clip.get("fixed_description") and text:
@@ -604,6 +621,8 @@ def save_post_text(job, clip, changes: dict):
         text["description"] = ((desc + "\n\n" + line).strip() if desc else line)[:2000]
     with _lock:
         clip.update(text)
+    outlang.mark_edited(clip, changed)      # actual text changes only; a rebuilt tag line is not a human description
+    outlang.verify_metadata(clip, outlang.for_job(job))
     save(job)
     side = Path(job["dir"]) / "clips" / f"{clip['id']}.json"   # the copy that sits next to the video file
     try:
@@ -672,6 +691,7 @@ def _listen(job, clip, src: Path, off: float, words: list):
         return
     sound, pcm = _clip_sound(src, a - off, b - off)
     o = job.get("options") or {}
+    langs = outlang.for_job(job)
     caps, head = shows(job, clip)
     caps = caps and clip.get("captions", True)      # captions turned off for this clip: no words asked for
     # The words' timing comes from the local model run on this very sound, so it matches the video exactly: the
@@ -683,7 +703,7 @@ def _listen(job, clip, src: Path, off: float, words: list):
     got = brain.listen(sound, pcm, b - a, clip["start"] - a, clip["end"] - a, int(o.get("min_len", 15)), int(o.get("max_len", 60)),
                        local, near=bool(clip.get("asked")), title=job.get("title") or "", why=clip.get("reason") or "",
                        hook=clip.get("hook") or "", retime=(lambda lang: brain.word_times(sound, lang)) if caps else None,
-                       spoken=job.get("lang") or "", heading=head)
+                       spoken=job.get("lang") or "", heading=head, hook_lang=langs["hook_lang"])
     if caps:
         try:                             # the last pass: misheard words fixed from what is being talked about
             talk = " ".join(w["w"] for w in words if clip["start"] - 150 <= w["s"] < clip["start"])
@@ -796,15 +816,21 @@ def render_one(job, clip, words):
                 clip["hook"] = render.split_hook(clip["hook"])[0]
         heard = clip.get("heard")
         caps = shows(job, clip)[0] and clip.get("captions", True)     # the style shows captions, and they are not turned off
+        langs = outlang.for_job(job)
         local_start, local_end = max(0.0, clip["start"] - off), clip["end"] - off
         if local_end <= local_start:
             raise RuntimeError(f"Invalid clip timestamps: start ({clip['start']:.2f}s) must be before end ({clip['end']:.2f}s).")
-        local = dict(clip, start=local_start, end=local_end, hook=roman.to_roman(clip.get("hook") or ""))
+        hook_now = clip.get("hook") or ""
+        local = dict(clip, start=local_start, end=local_end,
+                     hook=hook_now if langs["hook_lang"] in ("hi", "ur") else roman.to_roman(hook_now))
         span = [round(clip["start"], 2), round(clip["end"], 2), "en2"]      # "en2": captions made always-English
+        raw_english = False
+        cap_status = {"ok": True, "english": False, "fallback": False, "why": ""}
         if not caps:                           # a style without captions: no words, and no AI call for them
             raw = []
         elif heard and heard["a"] - 0.5 <= clip["start"] and clip["end"] <= heard["b"] + 0.5:
             raw = [w for w in heard["words"] if clip["start"] - 0.3 <= w["s"] < clip["end"]]   # what the AI heard
+            cap_status.update(why="heard by the AI")
             if heard.get("raw") and raw:       # heard while the captions were off: proofread now, once
                 try:
                     usage.set_context(job.get("creator"), job.get("title") or "")
@@ -816,46 +842,76 @@ def render_one(job, clip, words):
                     raw = fixed
                 except Exception:  # noqa: BLE001 - the words as heard
                     pass
-        elif clip.get("fixed_for") == span and clip.get("fixed_words") and not any(
+        elif clip.get("fixed_for") == span and clip.get("fixed_words") and clip.get("fixed_status") and not any(
                 roman.needs_roman(w.get("w", "")) for w in clip["fixed_words"]):
             raw = clip["fixed_words"]          # already tidied for this exact span: no second AI call
+            prev = clip.get("fixed_status") or {}
+            cap_status.update(ok=bool(prev.get("ok", True)), english=bool(prev.get("english", False)),
+                              fallback=bool(prev.get("fallback", False)), why=prev.get("why") or "reused the tidied words")
+            raw_english = bool(cap_status.get("english"))
         else:                                  # the AI couldn't listen, or the clip was moved past what it heard
             raw = [w for w in words if clip["start"] - 1 <= w["s"] <= clip["end"] + 1]
             try:
                 usage.set_context(job.get("creator"), job.get("title") or "")
                 raw = brain.english_captions(raw, job.get("lang") or "", job.get("title") or "",
-                                             youtube_english=lambda: _english_part(job, clip))
+                                             youtube_english=lambda: _english_part(job, clip), status=cap_status)
+                raw_english = bool(cap_status.get("english"))   # only when a translation really came back
                 try:                       # then read as one passage and proofread, each word on its own moment
                     talk = " ".join(w["w"] for w in words if clip["start"] - 150 <= w["s"] < clip["start"])
                     raw = brain.fix_heard(raw, talk, job.get("title") or "")
                 except Exception:  # noqa: BLE001 - the tidied words
                     pass
                 clip.update(fixed_words=raw, fixed_for=span)
+                clip["fixed_status"] = dict(cap_status)     # what produced these words, so a rerender can trust them
             except Exception:  # noqa: BLE001 - captions still render with the words as heard
-                pass
-        # the language picked for the captions (a recording: the streamer's, as it is now): translated by meaning,
-        # each line on the moment its original line is said. Done once per span and language.
-        who0 = creators.get(job["creator"]) if job.get("creator") else None
-        tl = ((who0 or {}).get("cap_lang") if job.get("kind") == "live" else (job.get("options") or {}).get("cap_lang")) or ""
+                cap_status.update(ok=False, english=False, fallback=True, why="the caption tidy-up failed")
+        # the language picked for the captions: translated by meaning, each line on the moment its original line is
+        # said. Done once per span and language; "auto" is the language spoken, as before.
+        tl = "" if langs["cap_lang"] == outlang.AUTO else langs["cap_lang"]
         spoken = ((heard or {}).get("lang") or job.get("lang") or "").split("-")[0]
         # Hindi or Urdu speech already comes out in Roman letters (Hinglish): nothing to do for Hinglish, and the
-        # words are written again in their own script for Urdu or Hindi
-        if tl and raw and not (tl == "rom" and spoken in ("hi", "ur")) and (spoken != tl or tl in ("hi", "ur")):
+        # words are written again in their own script for Urdu or Hindi.
+        if not tl:
+            cap_status.update(ok=True, english=(spoken == "en"), why="as spoken")
+        elif tl == "rom" and spoken in ("hi", "ur"):
+            cap_status.update(ok=True, english=False, why="Hinglish, as spoken")
+        elif tl == "en" and raw_english:
+            cap_status.update(ok=True, english=True, why=cap_status.get("why") or "already English")
+        elif spoken == tl and tl not in ("hi", "ur"):
+            cap_status.update(ok=True, english=(tl == "en"), why="already in the language picked")
+        elif raw:
             tkey = span + [tl]
-            if clip.get("trans_for") == tkey and clip.get("trans_words"):
+            if clip.get("trans_for") == tkey and clip.get("trans_words") and clip.get("trans_status_for") == tkey:
                 raw = clip["trans_words"]
+                prev = clip.get("trans_status") if clip.get("trans_status_for") == tkey else {}
+                cap_status.update(ok=prev.get("ok", True), english=bool(prev.get("english", tl == "en")),
+                                  fallback=bool(prev.get("fallback", False)), why=prev.get("why", "reused the translation"))
             else:
                 try:                              # the captions only: the heading is never translated
                     usage.set_context(job.get("creator"), job.get("title") or "")
-                    raw, _hk = brain.translate_captions(raw, tl, job.get("title") or "", "")
+                    before = list(raw)
+                    translated, _hk = brain.translate_captions(raw, tl, job.get("title") or "", "")
+                    if tl != spoken and brain.translation_missing(before, translated):
+                        raise RuntimeError("The translation came back unchanged.")
+                    raw = translated
                     clip.update(trans_words=raw, trans_for=tkey)
+                    cap_status.update(ok=True, english=(tl == "en"), fallback=False, why="translated for the captions")
                 except Exception:  # noqa: BLE001 - the captions in the language spoken
-                    pass
+                    cap_status.update(ok=False, english=False, fallback=True, why="the caption translation failed")
+                clip["trans_status"] = dict(cap_status)
+                clip["trans_status_for"] = tkey
         # the last word on it: whatever was said, nothing is drawn in Hindi or Urdu script
         # (Urdu or Hindi asked for in their own script: drawn in it; any other language: never Hindi or Urdu script)
         script = tl if tl in ("hi", "ur") and raw and clip.get("trans_for") == span + [tl] else ""
         local.update(script=script, cap_lang=tl)
         near = [dict(w, s=w["s"] - off, e=w["e"] - off) for w in (raw if script or not raw else roman.words(raw))]
+        if caps:
+            clip["caption_status"] = dict(cap_status)     # what really happened, for the page and the post queue
+        if near:                              # the words drawn in colour must be words that are really on screen
+            clip["highlight_words"] = outlang.align_highlights(near, clip.get("highlight_words"))
+        clip["hook_script"] = langs["hook_lang"] if langs["hook_lang"] in ("hi", "ur") else ""
+        # Whether an explicitly picked language really came back in it. Posting reads this and waits on a "no".
+        outlang.verify_clip(clip, langs, raw if caps else None)
         who = creators.get(job["creator"]) if job.get("creator") else None
         if who or job.get("campaign"):   # its campaign's hashtags first, the campaign's logo and small text on the video
             clip["hashtags"] = creators.with_tags(who, clip.get("hashtags"), job.get("campaign"))
@@ -1455,7 +1511,8 @@ def _run_job(job):
         try:
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
-                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""))
+                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""),
+                                         out_lang=outlang.for_job(job))
         except brain.NoAI as e:
             if not job["clips"]:
                 raise RuntimeError(f"No clips were made. {e}") from e
@@ -1485,8 +1542,10 @@ def _run_job(job):
                 c.update(look=o["look"], template=o.get("template", ""))
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's
                 c["hook"] = o["hook_text"]
+                c["hook_edited"] = True   # their words: never translated or replaced later
             if o.get("description_text"):  # ...and their own description, exactly as written
                 c["description"], c["fixed_description"] = o["description_text"], True
+                c["text_edited"] = True   # their words: protected from replacement; the language check still applies
             else:                          # no description of their own: 3 to 5 fitting hashtags go at the end of the AI's
                 hashtags.apply(c, words, job["title"], job["uploader"], game)
             # Only the gameplay layout uses a webcam, so it is only looked for then, and only once: a

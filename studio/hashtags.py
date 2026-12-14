@@ -102,6 +102,20 @@ def make(text="", title="", uploader="", game=None, category="other", ai_tags=()
     return out
 
 
+def merge(must, rest, limit=12) -> list:
+    """Two sets of tags, once each, in order: the campaign's mandatory ones first, then the clip's own.
+    Case does not make a duplicate (#Brand and #brand are one tag)."""
+    out, seen = [], set()
+    for t in list(must or []) + list(rest or []):
+        t = re.sub(r"\W", "", str(t or ""))[:30]
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def apply(clip: dict, words: list, title="", uploader="", game=None) -> dict:
     """Give a clip its tags and put them at the end of its description, so the description is complete as it is.
     A description the person wrote themselves (`fixed_description`) is left exactly as written."""

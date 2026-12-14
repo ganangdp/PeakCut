@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, ctx, templates
+from . import config, ctx, hashtags, templates
 
 
 def _root() -> Path:
@@ -35,8 +35,9 @@ DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "cap
             # where this streamer's facecam is in their stream (shares of the frame), found on the first clip with a
             # style that has a cam (cam_auto) or set by hand; cam_none: looked, there's no separate cam
             "cam": None, "cam_auto": False, "cam_none": False,
-            # the captions' language for this streamer's clips ("": as spoken), and the quality videos are fetched in
-            "cap_lang": "", "quality": 720}
+            # the captions' language for this streamer's clips, the big text's and the post text's ("" inherits the
+            # account's setting; "auto" is the language spoken), and the quality videos are fetched in
+            "cap_lang": "", "hook_lang": "", "metadata_lang": "", "quality": 720}
 LOGO_POS = ("tl", "tc", "tr", "bl", "bc", "br", "full")
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm")
 PLATFORMS = ("youtube", "twitch", "kick")
@@ -96,6 +97,14 @@ def channel_link(url: str) -> str:
 
 def _fix(c: dict) -> dict:
     """One channel per platform in `channels`; `channel` is the one to record from and is always one of them."""
+    if not c.get("outlang_v"):
+        # Saved before output languages existed. An empty cap_lang meant "the language spoken", and that is kept;
+        # an explicit one stays. The new setting ("" = inherit) only starts with creators made from now on.
+        cap = c.get("cap_lang")
+        c["cap_lang"] = cap if cap else "auto"
+        c["hook_lang"] = c.get("hook_lang") or "auto"
+        c["metadata_lang"] = c.get("metadata_lang") or "auto"
+        c["outlang_v"] = 1
     ch = {k: channel_link(v) for k, v in (c.get("channels") or {}).items() if k in PLATFORMS and v}
     if c.get("channel"):
         c["channel"] = channel_link(c["channel"])
@@ -488,9 +497,9 @@ def _clean(data: dict) -> dict:
             v = facecam.clean(v)
         elif k in ("cam_auto", "cam_none"):
             v = bool(v)
-        elif k == "cap_lang":
-            from . import brain
-            v = v if v in brain.CAP_LANGS else ""
+        elif k in ("cap_lang", "hook_lang", "metadata_lang"):
+            from . import outlang
+            v = outlang.normalize(v)
         elif k == "quality":
             v = 1080 if str(v) == "1080" else 720
         elif k == "template":
@@ -552,7 +561,7 @@ def _write(c):
 
 
 def create(data: dict) -> dict:
-    c = _fix({**DEFAULTS, "must_clip_v": 1, **_clean(data)})     # new: whatever was picked, Off included, stands
+    c = _fix({**DEFAULTS, "must_clip_v": 1, "outlang_v": 1, **_clean(data)})     # new: whatever was picked, Off included, stands
     if not c["name"]:
         raise ValueError("Give the creator a name.")
     slug = re.sub(r"[^a-z0-9]+", "-", c["name"].lower()).strip("-")[:40] or "creator"
@@ -595,8 +604,7 @@ def tag_list(text: str) -> list:
 def with_tags(c: dict, tags, key="") -> list:
     """A clip's hashtags with its campaign's first (they are the ones the campaign checks for)."""
     mine = (campaign(c, key) or {}).get("hashtags", [])
-    rest = [t for t in (tags or []) if str(t).lower() not in [m.lower() for m in mine]]
-    return (mine + rest)[:12]
+    return hashtags.merge(mine, tags)
 
 
 def logo_path(c: dict, key):

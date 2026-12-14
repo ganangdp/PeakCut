@@ -79,11 +79,7 @@ Rules:
 - description: one or two sentences.
 - hashtags: 5 tags without the # sign.
 - highlight_words: 3 to 6 single words spoken in the clip that carry the punch.
-- Write hook, title, description, hashtags and highlight_words in the language the video is in, when that language
-  is written in Latin letters (a Spanish video gets Spanish ones, a French video French ones), with its proper
-  spelling and accents. If the video is in Hindi or Urdu, write them in Roman letters the way people type Hindi and
-  Urdu in chats (Hinglish: "yaar ye kya ho gaya"), never in Devanagari or Urdu script. For a language in another
-  script (Arabic, Russian, Japanese...), write them in English.
+{output}
 - category: one of funny, fail, clutch, rage, shock, take, story, other.
 - reason: one short sentence on why it works.
 {language}
@@ -103,10 +99,11 @@ ARABIC_NOTE = ("- The transcript is in Arabic letters. Speakers often mix in Eng
                "words they are.\n")
 
 
-def _rules(min_len, max_len, transcript: str) -> str:
+def _rules(min_len, max_len, transcript: str, out_lang=None) -> str:
     """The rules and the transcript, with a note about English words in Arabic letters when the speech is in Arabic script."""
     note = ARABIC_NOTE if len(ARABIC_SCRIPT.findall(transcript)) > 40 else ""
-    return RULES.format(min_len=min_len, max_len=max_len, transcript=transcript, language=note)
+    return RULES.format(min_len=min_len, max_len=max_len, transcript=transcript, language=note,
+                        output=output_rules(out_lang))
 
 
 # What the person clipping wants from these clips (a campaign's "what to look for"). Their own words, so they steer the
@@ -153,10 +150,18 @@ HOOK_EMOJI = "😭💀😂🤣💔🔥👀😳😱🤯😤🥶🤡🫡🙏💯�
 _ANY_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 
 
-def hook_text(v) -> str:
+def _in_script(text, script: str) -> bool:
+    rx = roman.DEVANAGARI if script == "hi" else roman.OTHER_SCRIPT
+    return bool(rx.search(str(text or "")))
+
+
+def hook_text(v, script: str = "") -> str:
     """The big text on the video, as the AI wrote it: a short sentence, not shouted, with at most one emoji from the
-    list, at the end (any other emoji is dropped: only these are sure to be drawn on the video). Many have none."""
-    s = roman.to_roman(_text(v, 90))
+    list, at the end (any other emoji is dropped: only these are sure to be drawn on the video). Many have none.
+    `script`: "hi" or "ur" when the heading itself is asked for in Hindi or Urdu script (then it is kept)."""
+    s = _text(v, 90)
+    if not (script in ("hi", "ur") and _in_script(s, script)):
+        s = roman.to_roman(s)
     emoji = next((ch for ch in s if ch in HOOK_EMOJI), "")
     s = re.sub(r"\s{2,}", " ", _ANY_EMOJI.sub("", s)).strip(" .")
     letters = [ch for ch in s if ch.isalpha()]
@@ -180,8 +185,13 @@ def _fmt(lines):
                      for l in lines)
 
 
-def _tidy(c, s, e, game=None):
-    """Whatever the AI answered, only this shape ever leaves here: clamped numbers, short link-free text."""
+def _tidy(c, s, e, game=None, out_lang=None):
+    """Whatever the AI answered, only this shape ever leaves here: clamped numbers, short link-free text.
+    `out_lang`: the languages asked for; Hindi and Urdu headings or post text are kept in their own script."""
+    o = out_lang or {}
+    hook_code = str(o.get("hook_lang") or "auto").lower()
+    meta_code = str(o.get("metadata_lang") or "auto").lower()
+    keep = lambda v, limit, code: _text(v, limit) if code in ("hi", "ur") else roman.to_roman(_text(v, limit))  # noqa: E731
     cat = str(c.get("category", "other")).lower()
     tags = c.get("hashtags") if isinstance(c.get("hashtags"), list) else []
     tags = [re.sub(r"\W", "", str(h))[:30] for h in tags if isinstance(h, (str, int))]
@@ -194,8 +204,8 @@ def _tidy(c, s, e, game=None):
     return {
         "start": s, "end": e, "score": max(0, min(100, int(_num(c.get("score"))))),
         "category": cat if cat in CATEGORIES else "other",
-        "hook": hook_text(c.get("hook")), "title": roman.to_roman(_text(c.get("title"), 100)),
-        "description": roman.to_roman(_text(c.get("description"), 300)),
+        "hook": hook_text(c.get("hook"), hook_code), "title": keep(c.get("title"), 100, meta_code),
+        "description": keep(c.get("description"), 300, meta_code),
         "hashtags": [t for t in tags if t][:8],
         "highlight_words": [roman.to_roman(_text(h, 30)) for h in words][:8],
         "reason": _text(c.get("reason"), 200),
@@ -411,7 +421,7 @@ even if they are only mildly good. Still start on a full sentence and end after 
 
 
 def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print, game=None,
-               force=False, focus=""):
+               force=False, focus="", out_lang=None):
     """The best moments of a video, picked by the AI. With force, it is asked to return its best moments instead of
     none. Raises NoAI when it could not be reached at all. `focus`: what the person clipping wants (a campaign's
     "what to look for"); `game`: the game being played, for its own rules and tags."""
@@ -434,7 +444,7 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
             continue
         prompt = (HEAD.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", n=per_window)
                   + extra + (FORCE_NOTE.format(n=per_window) if force else "") + _focus(focus)
-                  + _rules(min_len, max_len, _fmt(chunk)))
+                  + _rules(min_len, max_len, _fmt(chunk), out_lang))
         if force:
             prompt = prompt.replace("Skip weak moments. Fewer strong clips beat many weak ones. Return [] if nothing is worth clipping.",
                                     "Pick the strongest moments there are, even if they are only mildly good. Never return [].")
@@ -456,14 +466,15 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
             continue
         if _overlaps(s, e, clips):
             continue  # overlaps a better clip
-        clips.append(_tidy(c, s, e, game))
+        clips.append(_tidy(c, s, e, game, out_lang))
         if len(clips) >= max_clips:
             break
     clips.sort(key=lambda c: c["start"])
     return clips, {"model": used_model, "tokens": tokens, "note": note}
 
 
-def find_live_clips(words, z, now, chat=None, title="", uploader="", min_len=15, max_len=60, existing=(), game=None):
+def find_live_clips(words, z, now, chat=None, title="", uploader="", min_len=15, max_len=60, existing=(), game=None,
+                    out_lang=None):
     """One live check over the recent transcript. Returns (clips, tokens_used)."""
     lines = make_lines(words, z, chat)
     if len(lines) < 3:
@@ -471,14 +482,14 @@ def find_live_clips(words, z, now, chat=None, title="", uploader="", min_len=15,
     prompt = (HEAD.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", n=2)
               + _game_rules(game)
               + LIVE_NOTE.format(now=now)
-              + _rules(min_len, max_len, _fmt(lines)))
+              + _rules(min_len, max_len, _fmt(lines), out_lang))
     out, _model, spent = ask_ai(prompt, purpose="Live check")
     clips = []
     for c in sorted(_items(out), key=lambda c: -_num(c.get("score"))):
         s, e = _snap(c, lines, words, min_len, max_len, now)
         if e - s < min_len - 1 or _overlaps(s, e, list(existing) + clips):
             continue
-        clips.append(_tidy(c, s, e, game))
+        clips.append(_tidy(c, s, e, game, out_lang))
     return clips, spent
 
 
@@ -494,15 +505,15 @@ def _first(out):
     return next((c for c in (out if isinstance(out, list) else []) if isinstance(c, dict)), None)
 
 
-def _one_prompt(intro, text, title, uploader, game=None):
+def _one_prompt(intro, text, title, uploader, game=None, out_lang=None):
     return (f"{intro}\nVideo title: {_safe(title) or 'unknown'}\nChannel: {_safe(uploader) or 'unknown'}\n\n"
             "Return exactly one item describing it, even if the moment is ordinary: never return an empty list. "
             "Set start and end to 0."
             + _game_rules(game)
-            + _rules(0, 0, _safe(text, 8000)))
+            + _rules(0, 0, _safe(text, 8000), out_lang))
 
 
-def describe(text, title="", uploader="", game=None, timeout=None):
+def describe(text, title="", uploader="", game=None, timeout=None, out_lang=None):
     """Hook, title and post text for a clip the user cut by hand."""
     # never untitled: when the AI gives nothing back, the first words said (or the stream's title) name the clip
     said = " ".join(re.sub(r"\[[\d.\s:-]+\]", " ", text).split()[:8])
@@ -511,7 +522,7 @@ def describe(text, title="", uploader="", game=None, timeout=None):
              "highlight_words": [], "reason": "Clipped by hand."}
     if len(text.split()) < 4:
         return blank
-    prompt = _one_prompt("A streamer's viewer clipped this moment by hand.", text, title, uploader, game)
+    prompt = _one_prompt("A streamer's viewer clipped this moment by hand.", text, title, uploader, game, out_lang)
     try:
         out, _m, _u = ask_ai(prompt, purpose="Hand clip: title and hook", timeout=timeout)
         if not _first(out):
@@ -521,7 +532,7 @@ def describe(text, title="", uploader="", game=None, timeout=None):
                                  purpose="Hand clip: title and hook", timeout=timeout)
         if not _first(out):
             return blank
-        c = _tidy(_first(out), 0, 0, game)
+        c = _tidy(_first(out), 0, 0, game, out_lang)
         c["hook"] = c.get("hook") or blank["hook"]
         c["title"] = c.get("title") or blank["title"]
         c["reason"] = "Clipped by hand."
@@ -530,16 +541,16 @@ def describe(text, title="", uploader="", game=None, timeout=None):
         return blank
 
 
-def post_text(text, title="", uploader="", game=None):
+def post_text(text, title="", uploader="", game=None, out_lang=None):
     """A fresh title, description and hashtags for a clip that is already made, from what is said in it.
     Nothing is saved here: the person reads it and decides. Says plainly why when it can't.
     On a game stream the AI reads the same game rules as when the clip was found."""
     if len(text.split()) < 4:
         raise ValueError("Too few words are spoken in this clip for the AI to write about it. Write the post text yourself.")
     out, _m, _u = ask_ai(_one_prompt("Write the post text for this short clip. The person posting it will read it first.",
-                                     text, title, uploader, game), purpose="Clip: post text")
+                                     text, title, uploader, game, out_lang), purpose="Clip: post text")
     c = _first(out)
-    c = _tidy(c, 0, 0, game) if c else None
+    c = _tidy(c, 0, 0, game, out_lang) if c else None
     if not c or not (c["title"] or c["description"]):
         raise RuntimeError("The AI answered, but without a usable title or description. Try again.")
     return {k: c[k] for k in ("title", "description", "hashtags")}
@@ -637,7 +648,7 @@ SIG_SCHEMA = {
 
 
 def judge_transcript(words, start, now, title="", uploader="", min_len=15, max_len=60, existing=(), n=2, must=False,
-                     game=None, timeout=None, focus=""):
+                     game=None, timeout=None, focus="", out_lang=None):
     """Judge 1: words only. Returns (clips, tokens)."""
     lines = make_lines(words)
     if len(lines) < 3:
@@ -645,14 +656,14 @@ def judge_transcript(words, start, now, title="", uploader="", min_len=15, max_l
     prompt = (TRANSCRIPT_JUDGE.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", start=start, now=now,
                                       n=n, must=MUST_PICK if must else NOT_MUST)
               + _game_rules(game) + _focus(focus)
-              + _rules(min_len, max_len, _fmt(lines)))
+              + _rules(min_len, max_len, _fmt(lines), out_lang))
     out, _model, spent = ask_ai(prompt, purpose="Live: words judge", timeout=timeout)
     clips = []
     for c in sorted(_items(out), key=lambda c: -_num(c.get("score"))):
         s, e = _snap(c, lines, words, min_len, max_len, now)
         if e - s < min_len - 1 or _overlaps(s, e, list(existing) + clips):
             continue
-        clips.append(_tidy(c, s, e, game))
+        clips.append(_tidy(c, s, e, game, out_lang))
     return clips, spent
 
 
@@ -731,7 +742,7 @@ def _pictures(jpegs):
 
 
 def review_buffer(words, start, end, jpegs, title="", uploader="", min_len=15, max_len=60, min_score=80,
-                  game=None, focus=(), timeout=None, taken=(), usable=None):
+                  game=None, focus=(), timeout=None, taken=(), usable=None, out_lang=None):
     """First look over a whole batch, pictures and words. Returns (the best usable moment or None, tokens).
     A moment outside the batch, of the wrong length or under the score is left out, never stretched to fit.
     `taken` are stretches already clipped, told to the AI; `usable(start, end)` has the last word on that."""
@@ -741,6 +752,7 @@ def review_buffer(words, start, end, jpegs, title="", uploader="", min_len=15, m
               + f"{max_len} seconds long, starting at its hook and ending after its payoff, scored {min_score} or more "
               + "out of 100. Most batches have none: then return an empty list.\n"
               + (f"Already clipped, do not pick these seconds again: {', '.join(done)}.\n" if done else "")
+              + output_rules(out_lang) + "\n"
               + "<transcript>\n" + _fmt(make_lines(words)) + "\n</transcript>")
     out, _model, spent = ask_ai(prompt, REVIEW_SCHEMA, purpose="Live: buffered review", timeout=timeout,
                                 images=_pictures(jpegs))
@@ -751,7 +763,7 @@ def review_buffer(words, start, end, jpegs, title="", uploader="", min_len=15, m
             continue
         if usable and not usable(s, e):
             continue
-        clip = _tidy(c, s, e, game)
+        clip = _tidy(c, s, e, game, out_lang)
         if clip["hook"] and clip["title"]:
             best.append(clip)
     return max(best, key=lambda c: c["score"], default=None), spent
@@ -1064,7 +1076,8 @@ def can_listen() -> bool:
 
 
 def listen(audio: tuple, pcm, dur: float, a: float, b: float, min_len: int, max_len: int, local=(), near=False,
-           title: str = "", why: str = "", hook: str = "", retime=None, spoken: str = "", heading=True) -> dict:
+           title: str = "", why: str = "", hook: str = "", retime=None, spoken: str = "", heading=True,
+           hook_lang: str = "auto") -> dict:
     """The AI hears this stretch of audio (bytes, type): the exact cut and the captions, from the sound itself.
     `pcm` is the same audio as 16 kHz samples, to put the cut in a quiet moment; `local` the local transcript's
     words for it, for word timing. Times are seconds into this audio. Raises if the answer can't be used, or
@@ -1073,11 +1086,13 @@ def listen(audio: tuple, pcm, dur: float, a: float, b: float, min_len: int, max_
         raise RuntimeError("The AI service in use can't listen to audio.")
     # The local transcript helps it follow what happens after the picked end (its timings are right, its words not always)
     lines = make_lines(list(local))
+    keep_lang = (f"in {CAP_LANGS.get(hook_lang, hook_lang)} (the language picked for headings)"
+                 if hook_lang and hook_lang != "auto" else "in the same language as the captions")
     prompt = LISTEN.format(dur=dur, a=a, b=b, why=f" Why it was picked: {_safe(why, 200)}" if why else "",
                            cut=(CUT_NEAR if near else CUT_FREE).format(mn=min_len, mx=max_len),
                            title=f"\nVideo title, for names and context: {_safe(title)}" if title else "",
                            hook=(f"\nThe heading written earlier: \"{_safe(hook, 80)}\". Keep it only if it fits this cut, is "
-                                 "catchy and is in the same language as the captions; otherwise write a better one.") if hook and heading
+                                 f"catchy and is {keep_lang}; otherwise write a better one.") if hook and heading
                            else "\nThis clip has no heading: skip step 5 and leave hook empty." if not heading else "",
                            transcript=("\nA simpler speech model's transcript of this audio: [start-end seconds] text. Its "
                                        "timings are exact, its words not always. Take start and end from these marks: start "
@@ -1085,6 +1100,13 @@ def listen(audio: tuple, pcm, dur: float, a: float, b: float, min_len: int, max_
                                        "\n<transcript>\n"
                                        + "\n".join(f"[{l['s']:.1f}-{l['e']:.1f}] {_safe(l['text'], 400)}" for l in lines)
                                        + "\n</transcript>") if lines else "")
+    if hook_lang and hook_lang != "auto" and heading:
+        name = CAP_LANGS.get(hook_lang, hook_lang) + SCRIPT_NOTE.get(hook_lang, "")
+        prompt = prompt.replace(
+            "Heading. hook: in the same language as the captions (Spanish captions, Spanish heading; English captions,\n"
+            "   English heading).",
+            f"Heading. hook: write it in {name}, the language the person posting picked, even when the captions are in "
+            "another language.")
     out, _m, _u = ask_ai(prompt, LISTEN_SCHEMA, purpose="Clip: listening for captions", audio=audio, temperature=0.15)
     if not isinstance(out, dict):
         raise RuntimeError("The AI's answer was not a cut.")
@@ -1132,7 +1154,7 @@ def listen(audio: tuple, pcm, dur: float, a: float, b: float, min_len: int, max_
         start_t, end_t = round(max(0.0, a), 2), round(min(dur, b), 2)
         if end_t <= start_t:
             raise RuntimeError(f"Invalid clip timestamps from audio alignment: start ({start_t:.2f}s) must be before end ({end_t:.2f}s).")
-    hook = hook_text(out.get("hook")) if heading and isinstance(out.get("hook"), str) else ""
+    hook = hook_text(out.get("hook"), hook_lang if hook_lang in ("hi", "ur") else "") if heading and isinstance(out.get("hook"), str) else ""
     return {"start": start_t, "end": end_t, "lang": lang,
             "words": [w for w in words if start_t - 0.2 <= w["s"] < end_t], "hook": hook if 2 <= len(hook.split()) <= 10 else ""}
 
@@ -1168,6 +1190,39 @@ SCRIPT_NOTE = {"rom": " Write it in Roman letters, the way people type Urdu or H
                       "they mix in staying English; never in Urdu or Devanagari script.",
                "ur": " Write it in Urdu script (as Urdu is written, right to left), never in Roman letters.",
                "hi": " Write it in Hindi, in Devanagari script, never in Roman letters."}
+# The old rule, kept exactly for "Auto (as spoken)": the text follows the video's own language.
+LEGACY_OUTPUT = """- Write hook, title, description, hashtags and highlight_words in the language the video is in, when that language
+  is written in Latin letters (a Spanish video gets Spanish ones, a French video French ones), with its proper
+  spelling and accents. If the video is in Hindi or Urdu, write them in Roman letters the way people type Hindi and
+  Urdu in chats (Hinglish: "yaar ye kya ho gaya"), never in Devanagari or Urdu script. For a language in another
+  script (Arabic, Russian, Japanese...), write them in English."""
+_AS_SPOKEN = ("the language the video is in (Hindi and Urdu in Roman letters, the way people type them; a language "
+              "in another script in English)")
+
+
+def output_rules(out_lang=None) -> str:
+    """The instruction that tells the AI which language to write each field in. With nothing picked ("auto"), it is
+    the old rule word for word, so an existing installation gets exactly the same answers as before."""
+    o = out_lang or {}
+    hook = str(o.get("hook_lang") or "auto").lower()
+    meta = str(o.get("metadata_lang") or "auto").lower()
+    cap = str(o.get("cap_lang") or "auto").lower()
+    hook = hook if hook in CAP_LANGS else "auto"
+    meta = meta if meta in CAP_LANGS else "auto"
+    cap = cap if cap in CAP_LANGS else "auto"
+    if hook == meta == cap == "auto":
+        return LEGACY_OUTPUT
+    says = lambda code: CAP_LANGS[code] + SCRIPT_NOTE.get(code, "")  # noqa: E731
+    hook_rule = _AS_SPOKEN if hook == "auto" else says(hook)
+    meta_rule = _AS_SPOKEN if meta == "auto" else says(meta)
+    cap_rule = _AS_SPOKEN if cap == "auto" else says(cap)
+    return ("- The person posting picked the language of the text, whatever language the video is spoken in:\n"
+            f"  hook: in {hook_rule}.\n"
+            f"  title, description and hashtags: in {meta_rule}.\n"
+            f"  highlight_words: words actually said in the clip, as they appear in the captions, in {cap_rule}; copy "
+            "the words, never translate them.\n"
+            "  Names of streamers, games, characters and brands stay exactly as they are, never translated. Write "
+            "the title and description directly in that language, not as a summary translated from the transcript.")
 TRANSLATE = """Translate the captions of one short video clip into {lang}.
 
 First read all of it, with the title, and work out what it is about and what each line means in context. Then
@@ -1251,12 +1306,42 @@ def translate_caption_words(words: list, lang: str = "", title: str = "") -> lis
     return done or words
 
 
-def english_captions(words: list, lang: str, title: str = "", youtube_english=None) -> list:
+def translation_missing(source: list, translated: list) -> bool:
+    """Did a translation come back unchanged? A provider that echoes the source (or only transliterates it) must not
+    be reported as English. Short samples are checked by exact words, so "the AI answered" is never mistaken for a
+    translation. A very short name-only clip can be held conservatively; that is safer than publishing the wrong
+    language."""
+    def word(v):
+        return v.get("w", "") if isinstance(v, dict) else str(v or "")
+    key = lambda v: re.sub(r"[^\w]", "", word(v).lower())  # noqa: E731
+    src = [key(w) for w in source if key(w)]
+    out = [key(w) for w in translated if key(w)]
+    if not src or not out:
+        return False
+    if src == out and len(src) >= 2:
+        return True
+    roman_src = [key(roman.to_roman(word(w))) for w in source if key(roman.to_roman(word(w)))]
+    if roman_src == out and len(roman_src) >= 2:
+        return True
+    src_set, out_set = set(src), set(out)
+    if len(src_set) < 6:
+        return False
+    return len(src_set & out_set) / len(src_set) >= 0.9 and len(out_set) <= len(src_set) * 1.15
+
+
+def english_captions(words: list, lang: str, title: str = "", youtube_english=None, status=None) -> list:
     """Captions for a clip from the local transcript, when the AI could not listen to the clip itself (or the AI in
     use can't listen at all): English and other languages written in Latin letters stay as they were said (tidied
     by the AI), Hindi and Urdu become Roman letters (the same words), and any other language becomes English:
-    YouTube's own English captions first, then the AI. With neither, the words as heard, spelled in Roman letters."""
+    YouTube's own English captions first, then the AI. With neither, the words as heard, spelled in Roman letters.
+
+    `status`, when given, is filled in with what really happened: {"ok": bool, "english": bool, "fallback": bool}.
+    A failure to translate is never reported as English: the caller can then hold the clip instead of publishing it."""
+    st = status if isinstance(status, dict) else {}
+    st.clear()
+    st.update(ok=True, english=False, fallback=False, why="")
     if not needs_translation(lang):
+        st.update(english=False, why="already in a Latin-letter language")
         return fix_caption_words(words, title, lang)
     if youtube_english:
         try:
@@ -1264,10 +1349,18 @@ def english_captions(words: list, lang: str, title: str = "", youtube_english=No
         except Exception:  # noqa: BLE001 - no English version from YouTube: the AI translates instead
             en = None
         if en and len(en) >= 3:
+            st.update(english=True, why="YouTube's English captions")
             return fix_caption_words(en, title)
     try:
-        return roman.words(translate_caption_words(words, lang, title))
+        raw = translate_caption_words(words, lang, title)
+        if translation_missing(words, raw):
+            st.update(ok=False, english=False, fallback=True, why="the translation came back unchanged")
+            return roman.words(words)
+        got = roman.words(raw)
+        st.update(english=True, why="translated by the AI")
+        return got
     except Exception:  # noqa: BLE001
+        st.update(ok=False, english=False, fallback=True, why="translation failed; the words are still in their own language")
         return roman.words(words)
 
 

@@ -31,8 +31,8 @@ button:focus-visible,a:focus-visible,.btn:focus-visible,label:focus-visible,[dat
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#E2D9D7;border-radius:999px;border:3px solid #fff}
 
 /* ---------- frame */
-.app{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh}
-.side{background:var(--frame);color:var(--frame-text);display:flex;flex-direction:column;height:100vh;padding:14px 10px 12px;min-width:0}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh;height:100dvh}
+.side{background:var(--frame);color:var(--frame-text);display:flex;flex-direction:column;height:100vh;height:100dvh;padding:14px 10px 12px;min-width:0}
 .side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 22px 6px}
 .side-head .logo{height:36px;width:auto;display:block}
 .side-head .mark{display:none;width:34px;height:34px}
@@ -71,7 +71,7 @@ img.avatar{object-fit:cover;background:rgba(255,255,255,.08)}
 .plans-btn{margin-top:10px;width:100%;background:var(--frame-text);color:var(--brand-ink);border:0}
 .scrim{display:none}
 
-main{background:var(--bg);margin:8px 8px 8px 0;border-radius:var(--r-lg);height:calc(100vh - 16px);overflow-y:auto;min-width:0;scrollbar-gutter:stable}
+main{background:var(--bg);margin:8px 8px 8px 0;border-radius:var(--r-lg);height:calc(100vh - 16px);height:calc(100dvh - 16px);overflow-y:auto;min-width:0;scrollbar-gutter:stable;overscroll-behavior:contain}
 .topbar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 28px;min-height:54px;border-bottom:1px solid transparent;transition:border-color .2s ease}
 .topbar.stuck{border-color:var(--line)}
 #vbanner:empty{display:none}
@@ -1269,17 +1269,17 @@ dialog[open]{animation:fadein .16s ease}
 @media (max-width:1100px){.tiles,.tiles.five{grid-template-columns:repeat(2,minmax(0,1fr))}.home-grid,.split{grid-template-columns:1fr}}
 @media (max-width:900px){
   .app,.app.mini{grid-template-columns:1fr}
-  .side{position:fixed;inset:0 auto 0 0;width:280px;z-index:30;transform:translateX(-100%);transition:transform .2s ease}
+  .side{position:fixed;inset:0 auto 0 0;width:280px;height:100dvh;z-index:30;transform:translateX(-100%);transition:transform .2s ease;overflow-y:auto;overscroll-behavior:contain;padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
   .app.open .side{transform:none}
   .app.open .scrim{display:block;position:fixed;inset:0;background:rgba(30,22,18,.5);z-index:25}
   .app.mini .side-head .logo{display:block}.app.mini .side-head .mark{display:none}
   .app.mini .label,.app.mini .count,.app.mini .nav h4{display:revert}.app.mini .ai-card .ai-tx,.app.mini .me .who{display:flex}.app.mini .ai-card .ai-n{display:inline}.app.mini .me{flex-direction:row;padding:10px 4px 0 8px}.app.mini .ai-card{justify-content:flex-start;padding:12px;background:var(--frame-2)}
   .side-head .collapse{display:none}
-  main{margin:0;border-radius:0;height:100vh}
+  main{margin:0;border-radius:0;height:100vh;height:100dvh}
   .icon-btn.menu{display:grid}
   .topbar{padding:10px 16px;min-height:52px}
   .hero{padding:32px 16px 40px}
-  .content{padding:20px 16px 56px}
+  .content{padding:20px 16px calc(56px + env(safe-area-inset-bottom,0px))}
   .editor{grid-template-columns:1fr;overflow:auto}.editor video{max-height:52vh}
 }
 @media (max-width:560px){.composer-bar .btn.primary{width:100%;height:42px}.topbar #actions .btn{height:34px;padding:0 10px;font-size:13px}.topbar h1{font-size:17px}.hero{padding:40px 14px 28px}.hero h2{font-size:26px}.hint{display:none}.tiles{gap:10px}.tile{padding:14px}.two{grid-template-columns:1fr}}
@@ -1322,7 +1322,7 @@ dialog[open]{animation:fadein .16s ease}
   main#main{overflow-x:hidden}
   .hero h2{font-size:22px}
   .pick-menu{max-width:calc(100vw - 48px)}
-  .content{padding:18px 14px 64px}
+  .content{padding:18px 14px calc(64px + env(safe-area-inset-bottom,0px))}
   .hero{padding:26px 14px 30px}.hero>p{font-size:14px;margin-bottom:16px}
   .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .jt{gap:10px;align-items:flex-start}.jthumb{width:76px;border-radius:8px}.jthumb .du{font-size:10px;right:4px;bottom:4px}
@@ -3544,7 +3544,7 @@ function fromPath(path) {
   const sty = path.match(/^\/app\/styles(?:\/([\w-]{1,40}))?\/?$/);       // the list, a new style, or one being edited
   if (sty) return ["styles", sty[1] || ""];
   if (/^\/app\/(settings\/ai|usage)\/?$/.test(path)) return ["usage"];      // where the key and AI usage used to be
-  const st = path.match(/^\/app\/settings(?:\/(profile|security|apps|speech|storage|updates|app))?\/?$/);
+  const st = path.match(/^\/app\/settings(?:\/(profile|security|apps|language|speech|storage|updates|app))?\/?$/);
   if (st) return ["settings", st[1] || null];
   if (/^\/app\/live\/mine\/?$/.test(path)) return ["discover", "mine"];
   const cpm = path.match(/^\/app\/campaigns\/([\w-]{1,40})\/?$/);
@@ -3637,7 +3637,13 @@ function drawAdd(variant) {
       <div class="ob"><div class="ot">Part of the video</div><div class="range">
         <label>From<input id="o_from" type="number" min="0" placeholder="start" aria-label="From minute">min</label>${ic("arrowr")}
         <label>To<input id="o_to" type="number" min="0" placeholder="end" aria-label="Up to minute">min</label></div></div>
-      <div class="ob"><div class="ot">Caption language</div><label class="lang-sel">${ic("chat")}<select id="o_caplang" aria-label="Caption language">${langItems().map(x => `<option value="${esc(x.v)}">${esc(x.label)}</option>`).join("")}</select>${ic("caret")}</label></div>
+      <div class="ob wide"><div class="ot cap-head"><span>Output language</span><button type="button" class="chip" data-act="allenglish" title="Captions, heading and post text all in English">All English</button></div>
+        <div class="fields" style="margin-top:4px">
+          <label class="f">Captions${outLangSelect("o_caplang", "cap_lang", "", "Caption language")}</label>
+          <label class="f">Big text${outLangSelect("o_hooklang", "hook_lang", "", "Heading language")}</label>
+          <label class="f">Title, description and hashtags${outLangSelect("o_metadatalang", "metadata_lang", "", "Post text language")}</label>
+        </div>
+        <p class="sub" style="margin:6px 0 0">Inherit default uses the streamer's setting, then your account's. The audio is never changed.</p></div>
     </div></div>`}</form>`;
   drawAtt(); hqNote();
 }
@@ -3728,7 +3734,8 @@ function hqNote() {
   const t = tplOf($("#o_tpl")?.value || (c && tplOf(c.template) ? c.template : S.tpl.default));
   n.hidden = !t?.hq;
 }
-const langItems = () => [{v: "", label: "Auto (as spoken)", icon: "chat"}, ...Object.entries(S.status.cap_langs || {}).map(([k, l]) => ({v: k, label: l, icon: "chat"}))];
+const langItems = () => [{v: "", label: "Inherit default", icon: "chat"}, {v: "auto", label: "Auto (as spoken)", icon: "chat"}, ...Object.entries(S.status.cap_langs || {}).map(([k, l]) => ({v: k, label: l, icon: "chat"}))];
+const outLangSelect = (id, field, val, aria) => `<select id="${id}" data-k="${field}" data-outlang="${field}" aria-label="${esc(aria)}">${langItems().map(x => `<option value="${esc(x.v)}"${String(x.v) === String(val || "") ? " selected" : ""}>${esc(x.label)}</option>`).join("")}</select>`;
 function jobOptions() {
   const n = id => { const v = $(id)?.value ?? ""; return v === "" ? null : Number(v); };     // a streamer's page has no options here
   const o = {max_clips:n("#o_max"), min_len:n("#o_min"), max_len:n("#o_maxlen")};      // the quality follows the style
@@ -3738,7 +3745,10 @@ function jobOptions() {
   const capt = $("#o_captions");          // sent when it is off, or changed by hand: otherwise the style and the streamer decide
   if (capt && (!capt.checked || capt.dataset.overridden)) o.captions = capt.checked;
   if ($("#o_lang")?.value) o.lang = $("#o_lang").value;      // the language spoken
-  if ($("#o_caplang")?.value) o.cap_lang = $("#o_caplang").value;   // the captions' language
+  // the language of what is drawn and posted: omitted means the streamer's or the account's setting
+  for (const [k, id] of [["cap_lang", "o_caplang"], ["hook_lang", "o_hooklang"], ["metadata_lang", "o_metadatalang"]]) {
+    const v = $("#" + id)?.value; if (v) o[k] = v;
+  }
   if (n("#o_from") !== null) o.range_start = n("#o_from") * 60;
   if (n("#o_to") !== null) o.range_end = n("#o_to") * 60;
   return o;
@@ -4353,6 +4363,13 @@ function drawCreatorForm() {
         <label class="f span">Big text on every clip<input data-k="hook_text" maxlength="60" value="${esc(c.hook_text || "")}" placeholder="Left empty, the AI writes a different one for each clip"><small class="sub" style="font-weight:400">For a campaign that asks for a set line on every clip. It is shown exactly as typed.</small></label>
         <label class="f span">Description for every clip<textarea data-k="description_text" rows="3" maxlength="2000" placeholder="Left empty, the AI writes a different one for each clip">${esc(c.description_text || "")}</textarea><small class="sub" style="font-weight:400">Written once, used as the description of every clip of this creator, exactly as typed. It is posted as it is, without the AI's hashtags.</small></label>
         <label class="f">Minutes of live stream to keep<input data-k="buffer_min" type="number" value="${c.buffer_min}"></label></div></div>
+    <div class="card"><h2>Output language</h2><div class="row" style="margin-bottom:10px"><p class="help" style="margin:0">What the text is written in, whatever language ${esc(c.name)} speaks. The audio is never changed or dubbed.</p><button type="button" class="btn sm ghost" data-act="allenglish">All English</button></div>
+      <div class="fields">
+        <label class="f">Captions${outLangSelect("cf_caplang", "cap_lang", c.cap_lang || "", "Caption language")}</label>
+        <label class="f">Big text (heading)${outLangSelect("cf_hooklang", "hook_lang", c.hook_lang || "", "Heading language")}</label>
+        <label class="f">Title, description and hashtags${outLangSelect("cf_metadatalang", "metadata_lang", c.metadata_lang || "", "Post text language")}</label>
+      </div>
+      <p class="sub">Inherit default uses your account's setting in Settings → Output language.</p></div>
     ${postSoon() ? `<div class="card"><h2>Posting</h2>${soonBox()}</div>` : ""}
     <div class="card"${postSoon() ? " hidden" : ""}><h2>Posting</h2><p class="help">${A.length ? "Choose the accounts this creator's clips go to. One account can be shared by several streamers." : "No accounts are connected yet. Connect one in Settings, then come back."}</p>
       ${A.length ? `<div class="row" style="margin-bottom:16px">${A.map(a => `<label class="ck"><input type="checkbox" data-acc value="${esc(a.id)}" ${c.accounts.includes(a.id) ? "checked" : ""}>${esc(a.label)} · ${esc(a.name)}</label>`).join("")}</div>` : `<button class="btn" data-act="go" data-v="settings" style="margin-bottom:16px">${ic("cog")}Open Settings</button>`}
@@ -4397,6 +4414,12 @@ function drawCampBar() {
     <div class="cb-panel"${S.cbOpen ? "" : " hidden"}><div class="og">
       <div class="ob wide"><div class="ot">Clips${cur ? ` · for ${esc(cur.name)}` : ""}</div><div class="nsteps">
         ${stepper("cb_max", "How many", r.max_clips, 1, 20, 1, "")}${stepper("cb_min", "Shortest", r.min_len, 5, 120, 5, "s")}${stepper("cb_maxlen", "Longest", r.max_len, 10, 180, 5, "s")}</div></div>
+      <div class="ob wide"><div class="ot cap-head"><span>Output language</span><button type="button" class="chip" data-act="allenglish" title="Captions, heading and post text all in English">All English</button></div>
+        <div class="fields">
+          <label class="f">Captions${outLangSelect("camp_caplang", "cap_lang", c.cap_lang || "", "Caption language")}</label>
+          <label class="f">Big text (heading)${outLangSelect("camp_hooklang", "hook_lang", c.hook_lang || "", "Heading language")}</label>
+          <label class="f">Title, description and hashtags${outLangSelect("camp_metadatalang", "metadata_lang", c.metadata_lang || "", "Post text language")}</label>
+        </div><p class="sub">Saved as soon as it changes. Audio is never changed.</p></div>
       <div class="ob cb-save"><p class="help">${cur ? `Clip settings are kept on ${esc(cur.name)}, wherever it's used.` : `For all of ${esc(c.name)}'s new clips: recordings, links and uploads.`}</p>
         <button type="button" class="btn primary" data-act="cbsave">${ic("check")}Save</button></div>
     </div></div>`);
@@ -5116,7 +5139,14 @@ async function drawAiKey() {
   aiFind();
 }
 const aiPv = () => S.ai.providers.find(x => x.id === S.aiF.provider) || S.ai.providers[0];
-const aiSaved = () => S.ai.provider === S.aiF.provider;              // the service the saved key belongs to
+const aiCfg = id => {
+  const p = S.ai?.providers?.find(x => x.id === id);
+  if (p?.saved) return {saved: true, key_saved: !!p.key_saved, has_key: !!p.has_key, hint: p.key_hint || "", models: p.models || [], base_url: p.base_url || ""};
+  if (id === S.ai?.provider) return {saved: !!S.ai?.saved_here, key_saved: !!S.ai?.key_saved, has_key: !!S.ai?.has_key, hint: S.ai?.key_hint || "", models: S.ai?.models || [], base_url: S.ai?.base_url || ""};
+  if (p?.has_key) return {saved: false, key_saved: false, has_key: true, hint: p.key_hint || "", models: [], base_url: ""};
+  return {saved: false, key_saved: false, has_key: false, hint: "", models: [], base_url: ""};
+};
+const aiSaved = () => !!aiCfg(S.aiF?.provider).has_key;             // the selected service already has a usable key
 document.addEventListener("input", e => {
   const t = e.target; if (!S.aiF || !t.id?.startsWith("ai_")) return;
   if (t.id === "ai_key" || t.id === "ai_base") return aiFindSoon();          // a pasted key is checked by itself
@@ -5168,8 +5198,9 @@ document.addEventListener("keydown", e => {
 });
 function aiFormDraw() {
   const k = S.ai, f = S.aiF, pv = aiPv(), box = $("#aikey"); if (!box) return;
-  const saved = aiSaved() && k.has_key;                       // shown like a PIN: dots, and the last characters
-  const keyPh = saved ? "\u2022".repeat(16) + (k.key_hint || "") : "Paste your key";
+  const cfg = aiCfg(f.provider), saved = cfg.has_key;          // the selected service's own saved key/hint/models
+  const keySaved = !!cfg.key_saved;
+  const keyPh = saved ? "\u2022".repeat(16) + (cfg.hint || "") : "Paste your key";
   const address = pv.id === "custom" || pv.id === "ollama" || pv.id === "lmstudio";
   box.innerHTML = `<div class="card ai-key">
     <div class="card-head"><div><h2>AI key</h2><p class="sub">Use your own key. <button type="button" class="ai-link" data-act="aifree">Get a key</button></p></div>
@@ -5177,8 +5208,8 @@ function aiFormDraw() {
     <input type="hidden" id="ai_model" value="">
     <div class="ai-row">
       <div class="f"><span>Service</span><input type="hidden" id="ai_provider" value="${esc(f.provider)}">${aiDrop("provider", pv.label, k.providers.map(x => [x.id, x.label]), f.provider)}</div>
-      ${address ? `<label class="f">Address<input id="ai_base" value="${esc(aiSaved() ? k.base_url || "" : "")}" placeholder="${esc(pv.address || "http://127.0.0.1:1234/v1")}" spellcheck="false"></label>` : `<input id="ai_base" type="hidden" value="">`}
-      ${pv.needs_key ? `<div class="f"><span>Key</span><span class="ai-keybox"><input id="ai_key" type="password" autocomplete="off" spellcheck="false" aria-label="Key" class="${saved ? "ai-saved" : ""}" placeholder="${esc(keyPh)}" title="${saved ? "A key is saved. Paste a new one to replace it." : ""}">${saved ? `<button type="button" class="ai-remove" data-act="airemove">Remove</button>` : ""}</span></div>` : `<input id="ai_key" type="hidden" value="">`}
+      ${address ? `<label class="f">Address<input id="ai_base" value="${esc(cfg.base_url || "")}" placeholder="${esc(pv.address || "http://127.0.0.1:1234/v1")}" spellcheck="false"></label>` : `<input id="ai_base" type="hidden" value="">`}
+      ${pv.needs_key ? `<div class="f"><span>Key${keySaved ? " · saved" : ""}</span><span class="ai-keybox"><input id="ai_key" type="password" autocomplete="off" spellcheck="false" aria-label="Key" class="${saved ? "ai-saved" : ""}" placeholder="${esc(keyPh)}" title="${saved ? (keySaved ? `A key is saved for ${pv.label}. Paste a new one to replace it.` : `A key is set for ${pv.label} by the server. Paste one to replace it.`) : ""}">${saved ? `<button type="button" class="ai-remove" data-act="airemove">Remove</button>` : ""}</span></div>` : `<input id="ai_key" type="hidden" value="">`}
       <div class="f" id="ai_pick"></div>
       <button class="btn primary" data-act="aisave">Save</button>
     </div>
@@ -5205,9 +5236,9 @@ let aiFindTimer = 0, aiFindN = 0;
 function aiFindSoon() { clearTimeout(aiFindTimer); aiFindTimer = setTimeout(aiFind, 600); }
 async function aiFind() {
   const f = S.aiF; if (!f) return;
-  const pv = aiPv(), key = $("#ai_key")?.value.trim() || "", base = $("#ai_base")?.value.trim() || "";
-  if (pv.needs_key && !key && !(aiSaved() && S.ai.has_key)) { f.list = null; f.err = ""; f.busy = false; return aiPickDraw(); }
-  if (pv.id === "custom" && !base && !aiSaved()) { f.list = null; f.err = ""; f.busy = false; return aiPickDraw(); }
+  const pv = aiPv(), cfg = aiCfg(f.provider), key = $("#ai_key")?.value.trim() || "", base = $("#ai_base")?.value.trim() || "";
+  if (pv.needs_key && !key && !cfg.has_key) { f.list = null; f.err = ""; f.busy = false; return aiPickDraw(); }
+  if (pv.id === "custom" && !base) { f.list = null; f.err = ""; f.busy = false; return aiPickDraw(); }
   const n = ++aiFindN; f.busy = true; f.err = ""; aiPickDraw();
   try {
     const r = await send("/api/ai/models", {provider: f.provider, base_url: base, key});
@@ -5889,7 +5920,7 @@ document.addEventListener("change", async e => {
     if (t.id === "camp_lang") {
       const c = creator(); if (!c) return;
       Object.assign(c, await send(`/api/creators/${encodeURIComponent(c.id)}`, {cap_lang: t.value}, "PUT"));
-      return toast(t.value ? `New clips of ${c.name} get captions in ${S.status.cap_langs?.[t.value] || t.value}.` : `New clips of ${c.name} get captions in the language spoken.`, "ok");
+      return toast(!t.value ? `New clips of ${c.name} use your account's caption language.` : t.value === "auto" ? `New clips of ${c.name} get captions in the language spoken.` : `New clips of ${c.name} get captions in ${S.status.cap_langs?.[t.value] || t.value}.`, "ok");
     }
     if (t.id === "o_tpl") return hqNote();
     if (t.id === "camp_tpl") {
@@ -5911,6 +5942,7 @@ const setTabs = () => [
   ...(S.status.accounts === false ? [] : [["profile", "Profile", "user", "Your name, email and how you sign in"],
                                           ["security", "Security", "lock", "Password and signing out"]]),
   ["apps", "Connected apps", "plug", "Where your clips get posted"],
+  ["language", "Output language", "chat", "The language of captions, headings and post text"],
   ...(S.status.user?.is_admin ? [["speech", "Speech models", "chat", "The languages PeakCut can hear"],
                                  ["storage", "Storage", "folder", "Where videos and clips are kept"],
                                  ["updates", "Updates", "up", "Get new versions"]] : []),
@@ -5918,9 +5950,23 @@ const setTabs = () => [
 async function drawSettings() {
   const box = $("#sform"); if (!box) return;
   const tab = S.stab || setTabs()[0][0], me = S.status.user;
+  const oldNav = $(".set-nav", box), oldTab = oldNav?.querySelector(".set-link.on")?.dataset.k || "";
+  const keepScroll = oldNav ? oldNav.scrollLeft : 0, changedTab = oldTab !== tab;
   box.innerHTML = `<div class="set-layout"><nav class="set-nav" aria-label="Settings sections">${setTabs().map(([k, l, i, h]) =>
       `<a href="${pathFor("settings", k)}" class="set-link ${k === tab ? "on" : ""}" data-act="settab" data-k="${k}">${ic(i)}<span><b>${l}</b><small>${h}</small></span></a>`).join("")}</nav>
     <div class="set-body" id="setbody"><div class="set-load">Loading…</div></div></div>`;
+  const nav = $(".set-nav", box);
+  if (nav) {
+    nav.scrollLeft = keepScroll;                 // same-tab redraws keep the person's place
+    if (changedTab) {                            // changing tab / direct route: bring the active tab in from the side, never vertically
+      const a = $(".set-link.on", nav);
+      if (a) {
+        const nr = nav.getBoundingClientRect(), ar = a.getBoundingClientRect();
+        if (ar.left < nr.left) nav.scrollLeft = Math.max(0, nav.scrollLeft + ar.left - nr.left - 10);
+        else if (ar.right > nr.right) nav.scrollLeft += ar.right - nr.right + 10;
+      }
+    }
+  }
   const body = $("#setbody");
   try {
     if (tab === "app") {
@@ -5988,6 +6034,20 @@ async function drawSettings() {
                 <div class="row"><button class="btn primary" data-act="storsave">Use this folder</button><button class="btn ghost" data-act="storchange">Cancel</button></div></div>`
             : `<div class="row" style="margin-top:16px"><button class="btn" data-act="storchange">Change folder</button></div>`}</section>`;
     }
+    if (tab === "language") {
+      const s = await api("/api/settings");
+      const row = (id, field, label, help) => `<label class="f">${label}${outLangSelect(id, field, s[field] || "", label)}<small class="sub" style="font-weight:400">${help}</small></label>`;
+      body.innerHTML = `<section class="set-sec"><h2>Output language</h2>
+        <p class="help">The language of the text PeakCut writes, whatever language a video is spoken in. Captions are translated by meaning and stay in time with the audio; the heading and the post text are written in the language picked here. The audio itself is never changed, dubbed or cloned.</p>
+        <div class="row" style="margin:0 0 14px"><button type="button" class="btn sm" data-act="allenglish">All English</button></div>
+        <div class="fields">
+          ${row("set_caplang", "cap_lang", "Captions", "Drawn on the video, translated line by line so each line still sits on the moment it is said.")}
+          ${row("set_hooklang", "hook_lang", "Big text (heading)", "The big text on the video.")}
+          ${row("set_metadatalang", "metadata_lang", "Title, description and hashtags", "The post text. Hashtags a campaign requires are always kept exactly as they are.")}
+        </div>
+        <p class="sub">Inherit default uses the server's setting (PEAKCUT_DEFAULT_CAP_LANG, PEAKCUT_DEFAULT_HOOK_LANG, PEAKCUT_DEFAULT_METADATA_LANG; auto unless set). A streamer or a single video can still choose its own.</p>
+        <p class="sub">Changes save by themselves. New videos and recordings use them; videos already queued keep the language they started with.</p></section>`;
+    }
     if (tab === "apps") {
       const conn = S.accounts || [];
       const app = (key, name, logo, bg, desc, action, list) => `<div class="appcard"><span class="applogo" style="background:${bg}">${logo}</span>
@@ -6046,6 +6106,27 @@ async function drawSettings() {
 }
 async function saveSettings() { const d = {}; $$("#sform [data-s]").forEach(i => d[i.dataset.s] = i.value); await send("/api/settings", d, "PUT"); }
 
+/* Output language: the three picks save to whichever page they sit on. The streamer bar and Settings save as soon
+   as one changes; the streamer's Setup page saves with its own Save changes button (it has one for all its fields). */
+document.addEventListener("change", async e => {
+  const t = e.target;
+  if (!t.matches?.("select[data-outlang]")) return;
+  const field = t.dataset.outlang, v = t.value;
+  try {
+    if (t.closest("#cform")) { dirty(true); return; }
+    if (t.closest("#sform")) {
+      await send("/api/settings", {[field]: v}, "PUT");
+      return toast(v === "" ? "New clips use the server default." : v === "auto" ? "New clips use the language spoken." : `New clips are written in ${S.status.cap_langs?.[v] || v}.`, "ok");
+    }
+    const c = creator();
+    if (t.closest(".cb-panel") && c) {
+      Object.assign(c, await send(`/api/creators/${encodeURIComponent(c.id)}`, {[field]: v}, "PUT"));
+      drawCampBar();
+      return toast(v === "" ? `${c.name}'s new clips use your account's setting.` : v === "auto" ? `${c.name}'s new clips use the language spoken.` : `${c.name}'s new clips are written in ${S.status.cap_langs?.[v] || v}.`, "ok");
+    }
+  } catch (err) { t.value = t.dataset.was || ""; toast(err.message, "bad"); }
+});
+
 /* ============================================================ clip editor */
 function openClip(jid, cid) { D.jid = jid; D.cid = cid; D.sig = ""; drawClipDlg(true); $("#clipdlg").showModal(); }
 function drawClipDlg(full) {
@@ -6076,6 +6157,7 @@ function drawClipDlg(full) {
       <div class="ce2-r">
         <div class="ce3-head"><div><b title="${esc(c.title || c.hook || "")}">${esc(c.title || c.hook || "Untitled clip")}</b>
           <span>${fmt(c.end - c.start)}${cr ? ` · ${esc(cr.name)}` : ""}${c.score ? ` · Score ${c.score}` : ""}</span>
+          ${c.lang_check?.ok === false ? `<span class="pill warn" title="${esc(c.lang_check.why || "")} is not in the language picked">${ic("warn")}Paused: language</span>` : ""}
           ${cp ? `<span class="ce3-camp cc${cp.color}"><i></i>${esc(cp.name)}</span>` : ""}</div>
           <button class="btn icon ghost sm" data-act="closedlg" aria-label="Close">${ic("x")}</button></div>
         <div class="ce3-f"><label>Title <small id="cdsaved"></small><button type="button" class="btn sm ghost ce3-ai" data-act="writetext">${ic("bolt")}Write again with AI</button></label><input data-tx="title" maxlength="100" value="${esc(c.title)}" placeholder="What the post is called"></div>
@@ -6314,19 +6396,37 @@ document.addEventListener("click", async e => {
       if (S.tplEdit?.dirty && !await ask("Leave without saving?", "Your changes to this style are lost.", "Leave", true)) return;
       if (S.tplEdit) { tplDraftClear(); S.tplEdit = null; }
       return go(d.v, d.t || d.tab); }
+    if (a === "allenglish") {       // the whole menu in one press: caption text, big text and post text
+      const box = b.closest("form, #cform, #sform, .cb-panel, dialog") || document;
+      const sels = [...box.querySelectorAll("[data-outlang]")];
+      sels.forEach(s => s.value = "en");
+      if (b.closest("#cform")) { dirty(true); return; }
+      if (b.closest("#sform")) {
+        await send("/api/settings", {cap_lang: "en", hook_lang: "en", metadata_lang: "en"}, "PUT");
+        return toast("New clips get English captions, heading and post text.", "ok");
+      }
+      const c = creator();
+      if (b.closest(".cb-panel") && c) {
+        Object.assign(c, await send(`/api/creators/${encodeURIComponent(c.id)}`, {cap_lang: "en", hook_lang: "en", metadata_lang: "en"}, "PUT"));
+        drawCampBar();
+        return toast(`New clips of ${c.name} get English captions, heading and post text.`, "ok");
+      }
+      return toast("English for this video's captions, heading and post text.", "ok");
+    }
     if (a === "airemove") {
-      if (!await ask("Remove your AI key?", "PeakCut can't make clips or record until you add a key again.", "Remove", true)) return;
+      const pv = aiPv(), p = S.aiF.provider;
+      if (!await ask("Remove your AI key?", `PeakCut will forget the saved ${pv.label} key and won't use it until you paste one again. Other services keep their own keys.`, "Remove", true)) return;
       b.disabled = true;
-      await api("/api/ai/key", {method: "DELETE"});
+      await api(`/api/ai/key?provider=${encodeURIComponent(p)}`, {method: "DELETE"});
       S.status = await api("/api/status"); drawShell(); await drawAiKey(); loadUsage();
-      return toast("Key removed.", "ok");
+      return toast(`Key removed for ${pv.label}.`, "ok");
     }
     if (a === "aifree") return aiFreeOpen();
     if (a === "aiuse") {                            // chosen in the pop-up: set the card to that service
       $("#formdlg").close();
-      const back = d.v === S.ai.provider;
+      const cfg = aiCfg(d.v);
       Object.assign(S.aiF, {provider: d.v, list: null, err: "", gone: "", typing: false,
-                            main: back ? S.ai.models[0] || "" : "", backup: back ? S.ai.models[1] || "" : ""});
+                            main: cfg.models[0] || "", backup: cfg.models[1] || ""});
       aiFormDraw(); aiFind();
       return $("#ai_key")?.focus?.();
     }
@@ -6338,11 +6438,11 @@ document.addEventListener("click", async e => {
     }
     if (a === "aiopt") {
       aiDropClose();
-      if (d.k === "provider") {                        // another service: its own key and its own models
+      if (d.k === "provider") {                        // another service: its own saved key, hint, model and address
         if (d.v === S.aiF.provider) return;
-        const back = d.v === S.ai.provider;
+        const cfg = aiCfg(d.v);
         Object.assign(S.aiF, {provider: d.v, list: null, err: "", gone: "", typing: d.v === "custom",
-                              main: back ? S.ai.models[0] || "" : "", backup: back ? S.ai.models[1] || "" : ""});
+                              main: cfg.models[0] || "", backup: cfg.models[1] || ""});
         aiFormDraw(); return aiFind();
       }
       if (d.v === "__type") { S.aiF.typing = true; S.aiF.main = ""; aiPickDraw(); return $("#ai_model_type")?.focus(); }
