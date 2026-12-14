@@ -174,10 +174,9 @@ def _new(lang: str = fetch_model.DEFAULT):
     fetch_model.ensure(lang, start=lang == fetch_model.DEFAULT)
     d = fetch_model.folder(lang)
     if lang == "id":
-        return sherpa_onnx.OfflineRecognizer.from_whisper(
-            encoder=str(d / "encoder.onnx"), decoder=str(d / "decoder.onnx"),
-            tokens=str(d / "tokens.txt"), language=lang, task="transcribe", num_threads=THREADS,
-            provider=PROVIDER, enable_token_timestamps=True,
+        return sherpa_onnx.OfflineRecognizer.from_dolphin_ctc(
+            model=str(d / "model.int8.onnx"), tokens=str(d / "tokens.txt"),
+            num_threads=THREADS, provider=PROVIDER,
         )
     return sherpa_onnx.OfflineRecognizer.from_transducer(
         **_model_files(d),
@@ -192,7 +191,7 @@ def _new(lang: str = fetch_model.DEFAULT):
 
 
 def _copy_limit(lang: str) -> int:
-    # The timestamp-enabled Whisper Small export is full precision and uses more memory per copy.
+    # Keep the Indonesian model at one copy per process to share the CPU with live recording and rendering.
     return 1 if lang == "id" else COPIES
 
 
@@ -266,7 +265,7 @@ def _words(tokens, timestamps, a: int, b: int, clip_to_audio: bool = False) -> l
     tokens = [ARABIC_MARKS.sub("", t) for t in tokens]       # Arabic captions read as people type them: no vowel marks
     off, seg_end = a / 16000.0, b / 16000.0
     if clip_to_audio:
-        # Whisper aligns against a padded chunk. Keep word starts inside the actual audio.
+        # Keep Indonesian subtitles inside the source audio, including the final token of a chunk.
         latest = max(0.0, seg_end - off - 0.01)
         timestamps = [max(0.0, min(t, latest)) for t in timestamps]
     cur, gap = None, False
@@ -328,6 +327,9 @@ def _decode_remote(pieces: list, lang: str = fetch_model.DEFAULT) -> list:
     # An older machine ignores the language and would answer in English: only trust an answer that says which
     # language it was made in. (English is safe either way: that is what an older machine has.)
     if body.get("lang", fetch_model.DEFAULT) != lang:
+        raise RemoteLacks(lang)
+    # A worker from before the Indonesian model change can answer in Indonesian using the old model.
+    if lang == "id" and body.get("model") != fetch_model.MODELS[lang][1]:
         raise RemoteLacks(lang)
     got = body["pieces"]
     if len(got) != len(pieces):

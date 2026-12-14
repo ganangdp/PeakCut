@@ -2,7 +2,7 @@
 
 English comes first and by itself, the first time it is needed (about 480 MB). The others are only downloaded when
 someone asks for them, from Settings -> Speech models or when adding a video in that language. To add a language,
-add a row to MODELS. NeMo transducers share the archive format. Indonesian uses Whisper with token timestamps.
+add a row to MODELS. Indonesian uses a Dolphin CTC model with token timestamps.
 
 A model is unpacked next to where it will live and moved into place only when it is whole, so a download that was
 cut off can never leave half a model behind. When a model's fingerprint (SHA-256) is known, the downloaded file is
@@ -19,14 +19,7 @@ import urllib.request
 from . import config, safe
 
 _SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-_WHISPER_SMALL = ("https://huggingface.co/Gaurox/frameshift-models/resolve/"
-                  "2f9e84fbce8d803bdac0b152a143604810ecdd4d/whisper-small-onnx/")
-# This decoder exports attention weights for token timestamps. The standard export can omit them.
-_WHISPER_FILES = (
-    ("small-encoder.onnx", "encoder.onnx", 409531196, "71d9d6c67dee3fd8c1cd4cc84f1d556740fa67060e419ce5afe1f6f6f9b5242b"),
-    ("small-decoder.onnx", "decoder.onnx", 559275550, "cf7ca341970fca7eefefa17eb5cce4fc79ae10b86539f550c72e85065790d528"),
-    ("small-tokens.txt", "tokens.txt", 866987, "febeed8e568f92d9ca984580bc2e6b605b867dc5ba4486f9646de381b44a8226"),
-)
+_DOLPHIN_SMALL = "sherpa-onnx-dolphin-small-ctc-multi-lang-int8-2025-04-02"
 
 # language -> (name shown on the pages, the model's folder name, where it is downloaded from, size in MB, credit,
 #              the archive's SHA-256 fingerprint, or "" when it is not checked)
@@ -36,8 +29,9 @@ MODELS = {
            "Parakeet TDT 0.6b v2 by NVIDIA (CC-BY-4.0)", ""),
     "ar": ("Arabic", config.ASR_MODEL_AR, config.ASR_MODEL_AR_URL, 107,
            "FastConformer Arabic by NVIDIA (CC-BY-4.0)", config.ASR_MODEL_AR_SHA256),
-    "id": ("Indonesian", "sherpa-onnx-whisper-small-attention", _WHISPER_SMALL, 970,
-           "Whisper Small by OpenAI (MIT), ONNX export by FrameShift", ""),
+    "id": ("Indonesian", _DOLPHIN_SMALL, _SHERPA + _DOLPHIN_SMALL + ".tar.bz2", 192,
+           "Dolphin Small CTC INT8 by DataoceanAI and Tsinghua University (Apache-2.0)",
+           "7346b00ffe42396fff5c96d11892f0d4d72ac11418d47c5a8ada2b0f6ac8d27b"),
 }
 DEFAULT = "en"
 WAIT = 60   # seconds of silence from the connection before giving up, so a stalled download cannot hang everything
@@ -64,11 +58,14 @@ def folder(lang: str = DEFAULT):
 
 def ready(lang: str = DEFAULT) -> bool:
     """Is the whole model there?"""
-    d = folder(lang)
-    if lang == "id":
-        return _whisper_complete(d)
+    return _ready_at(lang, folder(lang))
+
+
+def _ready_at(lang: str, d) -> bool:
     if not (d / "tokens.txt").is_file():
         return False
+    if lang == "id":
+        return (d / "model.int8.onnx").is_file()
     return all(any(d.glob(f"{part}*.onnx")) for part in ("encoder", "decoder", "joiner"))
 
 
@@ -106,45 +103,18 @@ def _ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def _download(url, dest, st, downloaded=0, total=0, expected_size=None) -> str:
-    """Save a model file and return its SHA-256."""
-    digest = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=WAIT, context=_ssl_context()) as r, open(dest, "wb") as f:
-        total, got = total or int(r.headers.get("Content-Length") or 0), 0
+def _save(lang: str, dest) -> str:
+    """Save the archive and return its SHA-256."""
+    st, digest = state[lang], hashlib.sha256()
+    with urllib.request.urlopen(MODELS[lang][2], timeout=WAIT, context=_ssl_context()) as r, open(dest, "wb") as f:
+        total, got = int(r.headers.get("Content-Length") or 0), 0
         while chunk := r.read(1 << 20):
-            got += len(chunk)
-            if expected_size is not None and got > expected_size:
-                raise WrongFile(f"{dest.name} is larger than expected")
             f.write(chunk)
             digest.update(chunk)
+            got += len(chunk)
             if total > 0:
-                st["percent"] = min(99, (downloaded + got) * 100 // total)
-        if expected_size is not None and got != expected_size:
-            raise WrongFile(f"{dest.name} has the wrong size")
+                st["percent"] = min(99, got * 100 // total)
     return digest.hexdigest()
-
-
-def _save(lang: str, dest) -> str:
-    return _download(MODELS[lang][2], dest, state[lang])
-
-
-def _whisper_complete(d) -> bool:
-    try:
-        return all((d / name).is_file() and (d / name).stat().st_size == size
-                   for _, name, size, _ in _WHISPER_FILES)
-    except FileNotFoundError:
-        return False
-
-
-def _save_whisper(part, st):
-    part.mkdir()
-    total = sum(size for _, _, size, _ in _WHISPER_FILES)
-    downloaded = 0
-    for remote, name, size, expected in _WHISPER_FILES:
-        digest = _download(_WHISPER_SMALL + remote, part / name, st, downloaded, total, expected_size=size)
-        if digest != expected:
-            raise WrongFile(f"{name} has SHA-256 {digest}, expected {expected}")
-        downloaded += size
 
 
 def _fetch(lang: str):
@@ -155,22 +125,18 @@ def _fetch(lang: str):
     config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
     tmp, part = config.MODELS_DIR / f"speech-model-{lang}.tar.bz2", config.MODELS_DIR / f"speech-model-{lang}.unpacking"
     try:
+        got_sha = _save(lang, tmp)
+        if want and got_sha != want:
+            raise WrongFile(f"its fingerprint (SHA-256) is {got_sha}, but PeakCut expects {want}")
         shutil.rmtree(part, ignore_errors=True)
+        part.mkdir()
+        with tarfile.open(tmp, "r:bz2") as t:
+            for m in t.getmembers():  # only plain files and folders that stay inside the unpacking folder
+                if (m.isfile() or m.isdir()) and not m.name.startswith(("/", "..")) and ".." not in m.name.split("/"):
+                    t.extract(m, part)
         got = part / name
-        if lang == "id":
-            part.mkdir()
-            _save_whisper(got, st)
-        else:
-            got_sha = _save(lang, tmp)
-            if want and got_sha != want:
-                raise WrongFile(f"its fingerprint (SHA-256) is {got_sha}, but PeakCut expects {want}")
-            part.mkdir()
-            with tarfile.open(tmp, "r:bz2") as t:
-                for m in t.getmembers():  # only plain files and folders that stay inside the unpacking folder
-                    if (m.isfile() or m.isdir()) and not m.name.startswith(("/", "..")) and ".." not in m.name.split("/"):
-                        t.extract(m, part)
-            if not got.is_dir():
-                raise OSError("the download did not contain the model")
+        if not _ready_at(lang, got):
+            raise OSError("the download did not contain the full speech model")
         shutil.rmtree(folder(lang), ignore_errors=True)        # a half-finished one from before
         got.rename(folder(lang))
         st["percent"] = 100

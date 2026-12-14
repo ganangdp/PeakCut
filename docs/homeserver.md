@@ -46,7 +46,7 @@ Public paths are limited to authentication entry points, legal pages, static bra
 
 On an Intel Linux staging host, add `deploy/docker-compose.qsv.yml` to the existing Compose file list. The
 overlay builds the image with Intel's iHD media driver and Quick Sync runtime. It exposes one render node to
-the app. The recorder uses the same image and retains its existing profile. Whisper transcription uses the
+the app. The recorder uses the same image and retains its existing profile. Speech recognition uses the
 existing ASR provider.
 
 The default host device is `/dev/dri/renderD128`. If the Intel render node has a different name, set
@@ -78,16 +78,20 @@ the total CPU load before rollout.
 
 ## Indonesian speech recognition
 
-Under **Settings → Speech models**, add **Indonesian**, then select **Indonesian** as the spoken language when adding
-a video or in a creator's setup. The CLI equivalent is `python -m studio.fetch_model id`. The download is about 970 MB
-and uses Whisper Small multilingual with a timestamp-enabled decoder. PeakCut verifies each file before installing it.
-English remains the default. Each ASR process loads at most one copy of Whisper Small. The export is pinned to one revision of the
-[FrameShift Whisper Small ONNX model](https://huggingface.co/Gaurox/frameshift-models/tree/2f9e84fbce8d803bdac0b152a143604810ecdd4d/whisper-small-onnx).
+Under **Settings → Speech models**, add **Indonesian**, then select it as the spoken language for a video or creator.
+The CLI equivalent is `python -m studio.fetch_model id`. This installs Dolphin Small CTC INT8 for sherpa-onnx.
+The download is about 192 MB and takes about 250 MB on disk after extraction. PeakCut verifies the release archive
+with SHA-256 before installing it. English is still the default. Each ASR process keeps one copy of the Indonesian
+model so it can share CPU with recording and rendering. [Dolphin release documentation](https://k2-fsa.github.io/sherpa/onnx/Dolphin/pretrained.html#sherpa-onnx-dolphin-small-ctc-multi-lang-int8-2025-04-02)
 
-On a separate ASR worker, add `id` to `PEAKCUT_ASR_LANGS` and pre-download the model inside that worker
-(`docker compose -f deploy/gpu/docker-compose.yml exec asr python -m studio.fetch_model id`). Keep the model on the main
-instance for local fallback. Measure transcription speed, subtitle sync, memory and concurrent recording on staging
-before rolling out Indonesian for live workflows.
+If an earlier build of the fork downloaded Whisper Small, add Indonesian again to install Dolphin into its own folder.
+Existing jobs and creators still use the same `id` language code. Their saved transcripts and the earlier model
+folder stay on disk.
+
+On a separate ASR worker, add `id` to `PEAKCUT_ASR_LANGS`, build the worker from the same revision and pre-download
+the model inside that worker (`docker compose -f deploy/gpu/docker-compose.yml exec asr python -m studio.fetch_model id`).
+Install Dolphin on the main instance for fallback when the worker is unavailable or still uses the older model.
+Test accuracy and subtitle timing with your own streams in staging.
 
 ## Verification
 
