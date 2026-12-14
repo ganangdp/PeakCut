@@ -22,6 +22,11 @@ The database upgrade adds `agent_tokens` and `agent_audit`. It uses the existing
    ```
 
 4. Keep the origin port on loopback or a private proxy network. The HTTPS reverse proxy must preserve the public host, append or replace `X-Forwarded-For` with the address it saw, and bypass caching for authentication, APIs and private media. With a trusted reverse proxy, use the existing `PEAKCUT_TRUST_PROXY` setting. Confirm that the proxy forwards `Authorization` and redirects public HTTP to HTTPS. Native sessions and agent tokens require no Cloudflare Access headers.
+   For an HTTP origin behind an outer TLS terminator, pin the app-facing reverse proxy with
+   `PEAKCUT_TRUSTED_PROXY_CIDRS`. If it preserves the outer request's scheme, pin the TLS terminator address
+   observed by the reverse proxy with `PEAKCUT_TRUSTED_HTTPS_PEERS`. Use single-host CIDRs when addresses
+   are stable. PeakCut requires an unambiguous `X-Forwarded-Proto: https` and, when set, a matching last
+   address in `X-Forwarded-For`. Revalidate the addresses after replacing the proxy or tunnel connector.
 5. Validate the production TLS and authentication path before changing Cloudflare Access. Confirm the reverse proxy forwards the correct visitor address for throttling. Verify the login and reset flow, session and token revocation, and an agent request using only the bearer header at an isolated validation origin. Recheck that publishing integrations can reach the short-lived signed media URLs they need.
 6. If rollback is needed, reselect the previous image and configuration with the same mounts and database. An older build ignores the added tables. Keep the previous access policy available during any rollback.
 

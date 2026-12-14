@@ -121,9 +121,10 @@ class Gate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.inner(scope, receive, send)
-        if config.PRIVATE_ACCOUNTS and config.HTTPS and _trust_proxy() and _from_proxy((scope.get("client") or ("",))[0]):
-            scope = dict(scope, scheme="https")
         req = Request(scope)
+        if config.PRIVATE_ACCOUNTS and config.HTTPS and scope["scheme"] != "https" and _forwarded_https(req):
+            scope = dict(scope, scheme="https")
+            req = Request(scope)
         path, method = scope["path"], scope["method"]
 
         agent_token = None
@@ -367,9 +368,22 @@ def _from_cdn(addr: str) -> bool:
 
 
 # Private and local addresses: the only places a reverse proxy in front of PeakCut can sit.
-_PROXY_CIDRS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
-                "::1/128", "fc00::/7", "fe80::/10")
-_PROXY_RANGES = [ipaddress.ip_network(r) for r in _PROXY_CIDRS]
+_PRIVATE_PROXY_CIDRS = (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
+)
+
+
+def _cidrs(setting: str, default=()):
+    entries = config.env(setting, "").replace(",", " ").split() or default
+    try:
+        return tuple(ipaddress.ip_network(entry) for entry in entries)
+    except ValueError as e:
+        raise ValueError(f"{setting} must contain IP addresses or CIDRs: {e}") from e
+
+
+_PROXY_RANGES = _cidrs("PEAKCUT_TRUSTED_PROXY_CIDRS", _PRIVATE_PROXY_CIDRS)
+_FORWARDED_HTTPS_PEERS = _cidrs("PEAKCUT_TRUSTED_HTTPS_PEERS")
 
 
 def _trust_proxy() -> bool:
@@ -387,12 +401,32 @@ def _valid_ip(text: str) -> str:
     return str(ip)
 
 
-def _from_proxy(addr: str) -> bool:
+def _in_networks(addr: str, networks) -> bool:
     clean = _valid_ip(addr)
     if not clean:
         return False
     ip = ipaddress.ip_address(clean)
-    return any(ip in n for n in _PROXY_RANGES)
+    return any(ip in network for network in networks)
+
+
+def _from_proxy(addr: str) -> bool:
+    return _in_networks(addr, _PROXY_RANGES)
+
+
+def _forwarded_peer(request: Request) -> str:
+    # The last entry is the peer the proxy saw. Earlier entries can be supplied by the caller.
+    fwd = ",".join(request.headers.getlist("x-forwarded-for"))
+    return _valid_ip(fwd.rsplit(",", 1)[-1].strip())
+
+
+def _forwarded_https(request: Request) -> bool:
+    direct = request.client.host if request.client else ""
+    if not _trust_proxy() or not _from_proxy(direct):
+        return False
+    if [v.strip().lower() for v in request.headers.getlist("x-forwarded-proto")] != ["https"]:
+        return False
+    # A proxy that preserves the outer scheme can be pinned to the TLS terminator directly in front of it.
+    return not _FORWARDED_HTTPS_PEERS or _in_networks(_forwarded_peer(request), _FORWARDED_HTTPS_PEERS)
 
 
 def _ip(request: Request) -> str:
@@ -405,9 +439,8 @@ def _ip(request: Request) -> str:
     visitor, so only the last entry is believed, and only when the connection came from a proxy on a private address."""
     direct = request.client.host if request.client else ""
     peer = direct
-    fwd = ",".join(request.headers.getlist("x-forwarded-for"))
-    if _trust_proxy() and fwd and _from_proxy(direct):
-        peer = _valid_ip(fwd.rsplit(",", 1)[-1].strip()) or direct
+    if _trust_proxy() and _from_proxy(direct):
+        peer = _forwarded_peer(request) or direct
     named = config.env("PEAKCUT_CLIENT_IP_HEADER")
     if named and request.headers.get(named) and _from_cdn(peer):
         return _valid_ip(request.headers[named].split(",")[0].strip()[:64]) or peer
@@ -2788,10 +2821,10 @@ def main():
         # restart by itself whenever the server code changes (pages in web/ never need a restart)
         uvicorn.run("studio.server:app", host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, reload=True,
                     reload_dirs=[str(config.ROOT / "studio")], reload_includes=["*.py"],
-                    proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
+                    proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=[str(network) for network in _PROXY_RANGES], **tls)
         return
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096,
-                proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=list(_PROXY_CIDRS), **tls)
+                proxy_headers=_trust_proxy() and not config.PRIVATE_ACCOUNTS, forwarded_allow_ips=[str(network) for network in _PROXY_RANGES], **tls)
 
 
 if __name__ == "__main__":

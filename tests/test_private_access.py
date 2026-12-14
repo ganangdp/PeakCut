@@ -22,6 +22,8 @@ os.environ.update(
     PEAKCUT_PUBLIC_URL="https://peakcut.example.test",
     PEAKCUT_UPDATE_CHECK="1",
     PEAKCUT_TRUST_PROXY="1",
+    PEAKCUT_TRUSTED_PROXY_CIDRS="198.51.100.40/32",
+    PEAKCUT_TRUSTED_HTTPS_PEERS="192.0.2.19/32",
     GOOGLE_CLIENT_ID="fixture",
     GOOGLE_CLIENT_SECRET="fixture",
 )
@@ -181,6 +183,16 @@ assert clip.content == b"fixture clip" and clip.headers["cache-control"] == "no-
 assert agent(viewer["token"], "HEAD", f'/media/{own_job["id"]}/clip01.mp4').content == b""
 plain = TestClient(server.app, base_url="http://peakcut.example.test", client=("198.51.100.8", 40000))
 agent(viewer["token"], "GET", "/api/jobs", 403, client=plain)
+proxy = TestClient(server.app, base_url="http://peakcut.example.test", client=("198.51.100.40", 40000))
+bearer = {"Authorization": "Bearer " + viewer["token"]}
+forwarded = {**bearer, "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.10, 192.0.2.19"}
+check(proxy.get("/api/jobs", headers=forwarded), 200)
+check(plain.get("/api/jobs", headers=forwarded), 403)
+check(proxy.get("/api/jobs", headers={**forwarded, "X-Forwarded-For": "192.0.2.19, 203.0.113.10"}), 403)
+check(proxy.get("/api/jobs", headers={**forwarded, "X-Forwarded-Proto": "http"}), 403)
+check(proxy.get("/api/jobs", headers={**bearer, "X-Forwarded-Proto": "https"}), 403)
+check(proxy.get("/api/jobs", headers=[*forwarded.items(), ("X-Forwarded-Proto", "http")]), 403)
+print("PASS forwarded HTTPS requires a trusted proxy, trusted ingress peer and unambiguous HTTPS scheme")
 agent(viewer["token"], "GET", "/api/recordings")
 agent(viewer["token"], "GET", "/api/resources")
 agent(viewer["token"], "GET", "/api/settings", 403)
