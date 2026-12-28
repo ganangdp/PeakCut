@@ -657,21 +657,26 @@ def cam_filter(cam, layout, fg_h, crop="", frame=None):
 
 
 LOGO_BOX = {"s": (220, 70), "m": (320, 100), "l": (420, 130)}          # the most room a logo gets, by size
-LOGO_AT = {"tl": "44:56", "tc": "(W-w)/2:56", "tr": "W-w-44:56", "bl": "44:H-h-300", "bc": "(W-w)/2:H-h-300", "br": "W-w-44:H-h-300"}
+LOGO_AT = {"tl": "44:56", "tc": "(W-w)/2:56", "tr": "W-w-44:56", "bl": "44:H-h-300", "bc": "(W-w)/2:H-h-300", "br": "W-w-44:H-h-300", "center": "(W-w)/2:(H-h)/2"}
 LOGO_STILL, LOGO_MOVING = (".png", ".jpg", ".jpeg", ".webp"), (".gif", ".mp4", ".mov", ".webm")
 
 
 def _logo(logo, n):
     """ffmpeg inputs and the filter that scales this logo for input n. A full-frame one (a 1080x1920 template with the
-    logo already in place) covers the whole clip; any other sits in a corner, clear of the heading and the captions."""
+    logo already in place) covers the whole clip; other positions keep the image within the video."""
     path = Path(logo["path"])
     ext = path.suffix.lower()
     args = ["-ignore_loop", "0"] if ext == ".gif" else ["-stream_loop", "-1"] if ext in LOGO_MOVING else ["-loop", "1"]
     if logo.get("pos") == "full":
         return args + ["-i", str(path)], f"[{n}:v]scale={W}:{H},format=rgba[lg]", "0:0"
     bw, bh = LOGO_BOX.get(logo.get("size"), LOGO_BOX["m"])
-    return (args + ["-i", str(path)], f"[{n}:v]scale=w={bw}:h={bh}:force_original_aspect_ratio=decrease,format=rgba[lg]",
-            LOGO_AT.get(logo.get("pos"), LOGO_AT["tl"]))
+    pos = logo.get("pos")
+    at = LOGO_AT.get(pos, LOGO_AT["tl"])
+    if pos == "custom":
+        from .creators import logo_percent
+        x, y = logo_percent(logo.get("x")), logo_percent(logo.get("y"), 35)
+        at = f"(W-w)*{x}/100:(H-h)*{y}/100"
+    return args + ["-i", str(path)], f"[{n}:v]scale=w={bw}:h={bh}:force_original_aspect_ratio=decrease,format=rgba[lg]", at
 
 
 _qsv_ok = None
@@ -762,12 +767,6 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
     else:
         fc = _filter(layout, fg_h, face).replace("[0:v]", "[0:v]" + crop, 1)
     fc += f"[v0]ass=filename={name}.ass:fontsdir=f[v1]"
-    logo = extras.get("logo")
-    if logo and Path(logo.get("path", "")).is_file():
-        args, scale, at = _logo(logo, n)
-        more += args
-        fc += f";{scale};[{last}][lg]overlay={at}:shortest=1[vl]"
-        last, n = "vl", n + 1
     for i, e in enumerate(info["emoji"]):
         png = work / f"{name}.e{i}.png"
         if emoji_png(e["ch"], png, e["size"]):
@@ -775,6 +774,13 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             fc += (f";[{n}:v]format=rgba,fade=t=in:st=0:d=0.16:alpha=1[e{i}];"
                    f"[{last}][e{i}]overlay={e['x']}:{e['y']}:shortest=1[ve{i}]")
             last, n = f"ve{i}", n + 1
+    # Campaign watermark is always last, above captions, heading, facecam and emoji.
+    logo = extras.get("logo")
+    if logo and Path(logo.get("path", "")).is_file():
+        args, scale, at = _logo(logo, n)
+        more += args
+        fc += f";{scale};[{last}][lg]overlay={at}:shortest=1[vl]"
+        last, n = "vl", n + 1
     base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src), *more,
             "-filter_complex", fc, "-map", f"[{last}]", "-map", "0:a:0",
             "-af", AUDIO,

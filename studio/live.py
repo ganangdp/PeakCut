@@ -90,12 +90,16 @@ def resolve(url: str, height: int = 720) -> dict:
     import yt_dlp
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "logger": _Quiet(),
             "format": f"b[height<={height}]/bv*[height<={height}]+ba/b"}
-    if media.is_youtube(url) and media.youtube_paused():
+    if media.is_youtube(url) and not media.youtube_auth.eligible(url) and media.youtube_paused():
         raise NotLive(media.YT_BLOCKED)
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        with media.youtube_auth.options(url) as extra:
+            with yt_dlp.YoutubeDL({**opts, **extra}) as ydl:
+                info = ydl.extract_info(url, download=False)
     except Exception as e:  # noqa: BLE001
+        if media.youtube_auth.eligible(url):
+            msg = media.YT_ACCESS if media.safe.youtube_access_problem(e) else media.youtube_auth.ERROR
+            raise NotLive(msg) from None
         if media.note_refusal(url, e):
             raise NotLive(media.YT_BLOCKED) from e
         raise NotLive(media_safe(e)) from e
@@ -1459,7 +1463,7 @@ def start_session(creator: dict, url=None) -> dict:
         raise ValueError("Recording isn't possible on this server yet: its speech model is missing.")
     if not media.site_allowed(url):
         raise ValueError("Channel links must be from YouTube, Twitch or Kick.")
-    if media.is_youtube(url) and media.youtube_paused():
+    if media.is_youtube(url) and not media.youtube_auth.eligible(url) and media.youtube_paused():
         raise ValueError(media.YT_BLOCKED.replace("download videos", "record YouTube streams")
                          .replace("Upload the video file instead, or use a Twitch or Kick link. YouTube links",
                                   "Twitch and Kick streams still work. YouTube"))

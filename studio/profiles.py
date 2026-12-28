@@ -11,7 +11,7 @@ import time
 import urllib.request
 from urllib.parse import urlparse
 
-from . import creators, ctx
+from . import creators, ctx, youtube_auth
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
       "Accept-Language": "en-US,en;q=0.9"}
@@ -190,9 +190,10 @@ def _ydl_info(url: str) -> dict:
     """Live details from yt-dlp without downloading anything (no formats are fetched)."""
     import yt_dlp
     from .live import _Quiet
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
-                           "logger": _Quiet(), "socket_timeout": 10}) as y:
-        return y.extract_info(url, download=False) or {}
+    with youtube_auth.options(url) as extra:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+                               "logger": _Quiet(), "socket_timeout": 10, **extra}) as y:
+            return y.extract_info(url, download=False) or {}
 
 
 def _no_date(title: str) -> str:
@@ -255,10 +256,15 @@ def live_now(platform: str, url: str) -> dict:
     return off
 
 
+def _live_key(url: str):
+    key = url.rstrip("/").lower()
+    return (ctx.uid_or_none(), key) if youtube_auth.eligible(url) else key
+
+
 def live_shared(platform: str, url: str) -> dict:
     """live_now, asked at most once per channel every LIVE_SHARED_FOR seconds however many people follow it.
     If a thousand users have the same creator, the platform is asked once, not a thousand times."""
-    key = url.rstrip("/").lower()
+    key = _live_key(url)
     got = _live.get(key)
     if got and time.time() - got[0] < LIVE_SHARED_FOR:
         return dict(got[1])
@@ -340,11 +346,11 @@ def refresh(cid: str, force: bool = False):
                 out, now = {}, time.time()
                 if force:
                     for url in c["channels"].values():
-                        _live.pop(url.rstrip("/").lower(), None)   # asked for now: don't use an answer from before
+                        _live.pop(_live_key(url), None)   # asked for now: don't use an answer from before
                 # "are they live?" for every channel at once, while the pictures are fetched below
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(max(1, len(c["channels"]))) as ex:
-                    lives = {k: ex.submit(live_shared, platform_of(u), u) for k, u in c["channels"].items()}
+                    lives = {k: ex.submit(ctx.bind(live_shared), platform_of(u), u) for k, u in c["channels"].items()}
                     out = _profiles(cid, c, old, lives, force, now)
                 creators.set_profiles(cid, out, _clean_name(c))
             except Exception:

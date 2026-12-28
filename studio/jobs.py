@@ -173,12 +173,14 @@ def job_dir(jid) -> Path:
     return Path(_jobs[jid]["dir"])
 
 
-HIDDEN = ("dir", "user", "source_path", "recover", "live_state")
+HIDDEN = ("dir", "user", "source_path", "recover", "live_state", "manual_clips", "obs")
 
 
 def public(job) -> dict:
     """What the browser may see: no server paths, no owner id."""
     out = {k: v for k, v in job.items() if k not in HIDDEN}
+    if safe.youtube_access_problem(out.get("error")):
+        out["error"] = safe.YOUTUBE_ACCESS
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
     out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "heard", "trans_words", "trans_for", "trans_status_for", "fixed_status")}
                     for c in job["clips"] if c.get("status") != "dropped"]
@@ -362,6 +364,12 @@ def running_now() -> int:
     return _q.running
 
 
+def clip_rendering() -> bool:
+    """True while a single clip is being re-made (the quick lane does not count as a whole video)."""
+    with _lock:
+        return any(c.get("status") == "rendering" for j in _jobs.values() for c in (j.get("clips") or []))
+
+
 def create(source: dict, options: dict, enqueue=True, creator=None, kind="video") -> dict:
     jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
     c = creators.get(creator) if creator else None
@@ -390,8 +398,10 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     opts["outlang_v"] = 1
     opts["out_lang"] = outlang.resolve(outlang.global_values(), outlang.creator_values(c),
                                        {k: opts.get(k) for k in outlang.FIELDS})
-    # the look of its clips: the template picked for this video, else the streamer's, else the account's default
-    opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
+    # A video override wins, then the campaign's style, the streamer's style, and the account default.
+    explicit = opts.get("template")
+    campaign_style = creators.campaign_template(creators.campaign(c, camp)) if camp else ""
+    opts["template"], opts["look"] = templates.pick(explicit if explicit and templates.get(explicit) else campaign_style, c)
     if picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
         opts["look"] = {**opts["look"], "layout": picked["layout"]}
     opts["layout"] = opts["look"]["layout"]
@@ -791,7 +801,7 @@ def render_one(job, clip, words):
             clip["end"] = new_end
         if clip["end"] <= clip["start"]:
             raise RuntimeError(f"Invalid clip timestamps: start ({clip['start']:.2f}s) must be before end ({clip['end']:.2f}s).")
-        if not clip.get("heard") and not clip.get("version") and not clip.get("listen_error") and can_listen():
+        if not job.get("obs") and not clip.get("heard") and not clip.get("version") and not clip.get("listen_error") and can_listen():
             try:                         # the first time only: a clip someone has re-trimmed keeps their cut
                 usage.set_context(job.get("creator"), job.get("title") or "")
                 _listen(job, clip, src, off, words)
@@ -814,7 +824,8 @@ def render_one(job, clip, words):
             ahead = [c for c in others if render.split_hook(c.get("hook") or "")[1] and c.get("score", 0) >= clip.get("score", 0)]
             if len(ahead) >= allowed:
                 clip["hook"] = render.split_hook(clip["hook"])[0]
-        heard = clip.get("heard")
+        local_only = bool(job.get("obs")) and (job.get("obs") or {}).get("text_consent") is not True
+        heard = None if job.get("obs") else clip.get("heard")
         caps = shows(job, clip)[0] and clip.get("captions", True)     # the style shows captions, and they are not turned off
         langs = outlang.for_job(job)
         local_start, local_end = max(0.0, clip["start"] - off), clip["end"] - off
@@ -828,6 +839,8 @@ def render_one(job, clip, words):
         cap_status = {"ok": True, "english": False, "fallback": False, "why": ""}
         if not caps:                           # a style without captions: no words, and no AI call for them
             raw = []
+        elif local_only:
+            raw = [w for w in words if clip["start"] - 0.3 <= w["s"] < clip["end"]]
         elif heard and heard["a"] - 0.5 <= clip["start"] and clip["end"] <= heard["b"] + 0.5:
             raw = [w for w in heard["words"] if clip["start"] - 0.3 <= w["s"] < clip["end"]]   # what the AI heard
             cap_status.update(why="heard by the AI")
@@ -867,7 +880,7 @@ def render_one(job, clip, words):
                 cap_status.update(ok=False, english=False, fallback=True, why="the caption tidy-up failed")
         # the language picked for the captions: translated by meaning, each line on the moment its original line is
         # said. Done once per span and language; "auto" is the language spoken, as before.
-        tl = "" if langs["cap_lang"] == outlang.AUTO else langs["cap_lang"]
+        tl = "" if local_only or langs["cap_lang"] == outlang.AUTO else langs["cap_lang"]
         spoken = ((heard or {}).get("lang") or job.get("lang") or "").split("-")[0]
         # Hindi or Urdu speech already comes out in Roman letters (Hinglish): nothing to do for Hinglish, and the
         # words are written again in their own script for Urdu or Hindi.
@@ -1301,7 +1314,7 @@ def _run_job(job):
     resuming = bool(job.pop("resume", False)) and (d / "words.json").is_file()
     # "Clip anyway": the transcript is already written; only the moments are picked again, and the AI must return
     # the best there are instead of none
-    forcing = bool(o.get("force")) and not resuming and (d / "words.json").is_file()
+    forcing = bool(o.get("force")) and (not resuming or job.get("obs")) and (d / "words.json").is_file()
     if resuming:   # after a restart: keep the transcript parts, clips and AI answers already made, and carry on
         _set(job, status="running", stage="Picking up where it stopped", error=None)
     elif forcing:
@@ -1309,7 +1322,10 @@ def _run_job(job):
     else:
         _set(job, status="running", stage="Getting the audio", progress=0.03, error=None, clips=[], ai={}, done_blocks=0)
     speech = o.get("lang") if fetch_model.known(o.get("lang")) else fetch_model.DEFAULT   # the language spoken
-    if not forcing:
+    manual = job.get("manual_clips") or []          # clips cut by hand (no dialogue to find): no AI, no new transcript
+    if job.get("obs") and not manual and ((job.get("obs") or {}).get("text_consent") is not True or not (d / "words.json").is_file()):
+        raise RuntimeError("OBS automatic clipping needs permission for the mic transcript and a completed local transcription.")
+    if not forcing and not manual:
         if speech == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
             _set(job, stage="Getting the speech model (one time, about 480 MB)")
             fetch_model.ensure()
@@ -1416,7 +1432,7 @@ def _run_job(job):
     renders = ThreadPoolExecutor(max(2, min(6, cpus // 3)))
     futures = []
     step = BLOCK * 16000 if span > PROGRESSIVE_FROM else hi - lo
-    blocks = [(x, min(hi, x + step)) for x in range(lo, hi, step)] or [(lo, hi)]
+    blocks = [] if manual else ([(x, min(hi, x + step)) for x in range(lo, hi, step)] or [(lo, hi)])
     words, tokens, model = [], 0, None
     done_blocks = 0
     yt = None
@@ -1436,14 +1452,14 @@ def _run_job(job):
     # for the language YouTube says was spoken (English always; others once they are downloaded).
     yt_code = (yt[1].lower().split("-")[0] if yt else "")
     yt_model = yt_code if fetch_model.known(yt_code) and (yt_code == fetch_model.DEFAULT or fetch_model.ready(yt_code)) else ""
-    if not yt and not forcing and speech != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(speech):
+    if not yt and not forcing and not manual and speech != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(speech):
         if fetch_model.state[speech]["doing"]:
             _set(job, stage=f"Waiting for the {fetch_model.label(speech)} speech model to finish downloading")
         fetch_model.ensure(speech, start=False)      # waits for a download already running, else says what to do
-    if forcing:
+    if forcing or manual:
         try:
             words = json.loads((d / "words.json").read_text(encoding="utf-8"))
-        except ValueError:
+        except (OSError, ValueError):
             words = []
     if resuming:
         try:
@@ -1460,6 +1476,25 @@ def _run_job(job):
                 c["status"] = "queued"
                 futures.append((renders.submit(ctx.bind(make), c, list(words)), c))
         save(job)
+    if manual:
+        # A stretch chosen by hand (for a recording with no useful dialogue). The words that exist are kept for the
+        # captions; none are invented. No AI call is made for these clips.
+        for i, item in enumerate(manual):
+            try:
+                a, b = max(0.0, float(item["start"])), float(item["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if b <= a or b - a < 2:
+                continue
+            c = {"id": f"clip{len(job['clips']) + 1:02d}", "start": round(a, 2), "end": round(b, 2),
+                 "score": 0, "hook": str(item.get("title") or "")[:120], "title": str(item.get("title") or "")[:120],
+                 "description": "", "hashtags": [], "captions": o.get("captions", True), "style": o["style"],
+                 "layout": o["layout"], "status": "queued", "version": 0}
+            if o.get("look"):
+                c.update(look=o["look"], template=o.get("template", ""))
+            job["clips"].append(c)
+            futures.append((renders.submit(ctx.bind(make), c, list(words)), c))
+        _set(job, stage="Making the clip you chose", progress=max(job["progress"], 0.6))
     # The transcript of the next part is written while the AI is still reading this one (the AI is a wait on the
     # network, the transcript is work on this machine), so neither waits for the other.
     ahead = ThreadPoolExecutor(2, thread_name_prefix="ahead")
@@ -1474,6 +1509,8 @@ def _run_job(job):
                 if now_on[0] == i and p - last[0] > 0.05:      # only the part being shown moves the bar
                     last[0] = p
                     _set(job, progress=max(job["progress"], 0.14 + 0.78 * ((a_ - lo) + p * (b_ - a_)) / max(1, hi - lo)))
+            if job.get("obs"):
+                raise RuntimeError("OBS jobs use the existing mic transcript, not mixed audio.")
             heard[i] = ahead.submit(ctx.bind(transcribe.transcribe), audio[a_:b_], tp, speech)
 
     # The ad breaks and static screens of the whole video, found once. It reads the video end to end,
@@ -1637,7 +1674,8 @@ def _worker(quick_only=False):
                     c.update(status="dropped", error=None)        # not made: gone, not shown as a failed clip
             _set(job, status="error", error=CANCELLED, stage="Cancelled", _final=True)
         except Exception as e:  # noqa: BLE001
-            (Path(job["dir"]) / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+            details = safe.YOUTUBE_ACCESS if isinstance(e, media.YouTubeAccessRestricted) else traceback.format_exc()
+            (Path(job["dir"]) / "error.log").write_text(details, encoding="utf-8")
             if kind == "job":
                 for c in job["clips"]:
                     if c.get("status") in ("queued", "rendering"):

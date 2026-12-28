@@ -337,7 +337,7 @@ def _decode_remote(pieces: list, lang: str = fetch_model.DEFAULT) -> list:
     return [(p["tokens"], p["timestamps"]) for p in got]
 
 
-def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFAULT) -> list:
+def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFAULT, *, allow_remote=True) -> list:
     """Returns [{'w': word, 's': start_sec, 'e': end_sec}, ...] for the whole audio, heard as `lang`.
     Speech is cut at quiet moments into 12-24 s pieces; silent pieces are skipped."""
     global _remote_down_until
@@ -349,7 +349,7 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
         if len(seg) < 4800 or float(np.sqrt((seg ** 2).mean())) < 0.003:
             continue  # silence: skip, saves time and avoids made-up words
         todo.append((a, b, seg))
-    remote = _remote_ok(lang)
+    remote = allow_remote and _remote_ok(lang)
     size = max(1, REMOTE_BATCH if remote else BATCH)
     groups = [todo[i:i + size] for i in range(0, len(todo), size)]
     done = [0]

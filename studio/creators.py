@@ -1,6 +1,7 @@
 """Creator workspaces. Each user has their own: users/<user>/creators/<id>/{videos,live,creator.json,log.jsonl}."""
 import copy
 import json
+import math
 import shutil
 import re
 import secrets
@@ -38,7 +39,7 @@ DEFAULTS = {"name": "", "channel": "", "style": "bounce", "layout": "blur", "cap
             # the captions' language for this streamer's clips, the big text's and the post text's ("" inherits the
             # account's setting; "auto" is the language spoken), and the quality videos are fetched in
             "cap_lang": "", "hook_lang": "", "metadata_lang": "", "quality": 720}
-LOGO_POS = ("tl", "tc", "tr", "bl", "bc", "br", "full")
+LOGO_POS = ("tl", "tc", "tr", "bl", "bc", "br", "center", "custom", "full")
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm")
 PLATFORMS = ("youtube", "twitch", "kick")
 
@@ -155,10 +156,43 @@ def _fix(c: dict) -> dict:
         c["campaign_keys"].insert(0, c["campaign_use"])
     main = lib.get(c["campaign_use"])
     if main:
-        c["campaign_name"], c["campaign_url"], c["rate_per_1k"] = main["name"], main["url"], main["rate"]
+        c["campaign_name"], c["campaign_url"] = main["name"], main["url"]
+        c["rate_per_1k"] = main["rate"] * 1000 / main["rate_views"] if main["currency"] == "USD" else 0.0
     else:
         c["campaign_name"] = c["campaign_url"] = ""
     return c
+
+
+PAY_CURRENCIES = frozenset("USD IDR EUR GBP CAD AUD SGD MYR JPY KRW INR PHP THB VND CNY NZD CHF HKD AED SAR BRL MXN".split())
+MAX_CAMPAIGN_RATE = 1_000_000_000
+MAX_RATE_VIEWS = 1_000_000_000
+PAY_FIELDS = ("rate", "currency", "rate_views")
+
+
+def _pay(e, *, strict=False):
+    currency = str(e.get("currency") or "USD").strip().upper()
+    if currency not in PAY_CURRENCIES:
+        if strict:
+            raise ValueError("Choose a supported currency.")
+        currency = "USD"
+    try:
+        raw = e.get("rate_views")
+        views = int(str(raw)) if raw is not None else 1000
+        if not 1 <= views <= MAX_RATE_VIEWS:
+            raise ValueError
+    except (TypeError, ValueError):
+        if strict:
+            raise ValueError("Views per payout must be a whole number from 1 to 1,000,000,000.")
+        views = 1000
+    try:
+        rate = float(e.get("rate") or 0)
+        if not math.isfinite(rate) or not 0 <= rate <= MAX_CAMPAIGN_RATE:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        if strict:
+            raise ValueError("Pay amount must be between 0 and 1,000,000,000.")
+        rate = 0
+    return {"rate": round(rate, 2), "currency": currency, "rate_views": views}
 
 
 MAX_CAMPAIGNS = 10
@@ -197,9 +231,23 @@ def settings_for(c: dict, key="") -> dict:
     """The creator's settings with the result rules of one of its campaigns on top (as they are without one)."""
     e = campaign(c, key) if key else None
     out = {**c, **e["rules"]} if e else dict(c)
-    out["template"], out["look"] = templates.pick(None, c)       # the streamer's template, worked out now (as them)
+    out["template"], out["look"] = templates.pick(campaign_template(e), c)
     out["layout"] = out["look"]["layout"]
     return out
+
+
+def campaign_template(e):
+    """A campaign's saved style, if it still exists in this account."""
+    tid = (e or {}).get("template")
+    return tid if tid and templates.get(tid) else ""
+
+
+def logo_percent(value, default=50):
+    """Integer percentage, bounded to the on-screen travel range."""
+    try:
+        return min(100, max(0, int(str(value))))
+    except (TypeError, ValueError):
+        return default
 
 
 def _campaign(e: dict, base: dict = None):
@@ -209,10 +257,6 @@ def _campaign(e: dict, base: dict = None):
         return None
     key, cid, url, thumb, logo = (str(e.get(k) or "").strip() for k in ("key", "id", "url", "thumb", "logo"))
     try:
-        rate = max(0.0, min(1000.0, float(e.get("rate") or 0)))
-    except (TypeError, ValueError):
-        rate = 0.0
-    try:
         color = int(e.get("color")) if e.get("color") is not None else -1
     except (TypeError, ValueError):
         color = -1
@@ -221,12 +265,15 @@ def _campaign(e: dict, base: dict = None):
     tags = brief_tags(brief) if tags is None else tag_list(" ".join(str(t) for t in tags) if isinstance(tags, list) else str(tags))
     return {"key": key if re.fullmatch(r"[a-z0-9]{8}", key) else secrets.token_hex(4),
             "id": cid if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", cid) else "",      # a listed campaign's id; "" when set up by hand
-            "name": name, "url": url[:300] if re.fullmatch(r"https://\S{4,296}", url) else "", "rate": round(rate, 2),
+            "name": name, "url": url[:300] if re.fullmatch(r"https://\S{4,296}", url) else "", **_pay(e),
             "brief": brief, "thumb": thumb if re.fullmatch(_OWN_PIC, thumb) else "", "hashtags": tags,
             "color": color if 0 <= color < COLORS else -1,          # -1: not given one yet (_fix does)
             # what this campaign puts on its clips; the logo is a file in the creator's folder, set only by an upload
             "logo": logo if re.fullmatch(r"logo[\w\-]{0,20}\.\w{3,4}", logo) and Path(logo).suffix.lower() in LOGO_TYPES else "",
+            "template": e["template"] if isinstance(e.get("template"), str) and len(e["template"]) <= 12 else "",
+            "logo_enabled": e.get("logo_enabled") is not False,  # legacy campaigns keep their saved logo active
             "logo_pos": e.get("logo_pos") if e.get("logo_pos") in LOGO_POS else "tl",
+            "logo_x": logo_percent(e.get("logo_x")), "logo_y": logo_percent(e.get("logo_y"), 35),
             "logo_size": e.get("logo_size") if e.get("logo_size") in ("s", "m", "l") else "m",
             "overlay_text": re.sub(r"[\x00-\x1f{}\\\\]+", " ", str(e.get("overlay_text") or "")).strip()[:60],
             # what its clips should be like: length, how many, how good, captions, layout, and what to look for
@@ -317,13 +364,13 @@ def lib_add(entry: dict, base: dict = None):
     """A campaign joins My campaigns, waiting to be set up. A listed campaign already there is brought up to date
     instead (its look is kept). Returns (the campaign, hashtags it brought)."""
     lst = lib_all()
-    e = _campaign({**{k: v for k, v in entry.items() if k in ("id", "name", "url", "rate", "brief", "thumb")}, "ready": False}, base)
+    e = _campaign({**{k: v for k, v in entry.items() if k in ("id", "name", "url", "brief", "thumb")}, **_pay(entry, strict=True), "ready": False}, base)
     if not e:
         raise ValueError("Give the campaign a name.")
     old = next((x for x in lst if e["id"] and x["id"] == e["id"]), None)
     if old:
         new = [t for t in e["hashtags"] if t.lower() not in [x.lower() for x in old["hashtags"]]]
-        e = _campaign({**old, **{k: e[k] for k in ("name", "url", "rate", "brief", "thumb")}, "hashtags": (old["hashtags"] + new)[:12]})
+        e = _campaign({**old, **{k: e[k] for k in ("name", "url", *PAY_FIELDS, "brief", "thumb")}, "hashtags": (old["hashtags"] + new)[:12]})
         lst[lst.index(old)] = e
     elif len(lst) >= MAX_LIB:
         raise ValueError(f"You can have up to {MAX_LIB} campaigns. Remove one first.")
@@ -341,7 +388,12 @@ def lib_edit(key: str, data: dict):
     old = next((e for e in lst if e["key"] == key), None)
     if not old:
         raise KeyError(key)
-    new = {k: data[k] for k in ("name", "url", "rate", "brief", "hashtags", "overlay_text", "logo_pos", "logo_size", "color", "ready") if data.get(k) is not None}
+    new = {k: data[k] for k in ("name", "url", *PAY_FIELDS, "brief", "hashtags", "overlay_text", "template", "logo_enabled", "logo_pos", "logo_size", "logo_x", "logo_y", "color", "ready") if data.get(k) is not None}
+    if "template" in new and (not isinstance(new["template"], str) or
+                              (new["template"] and not templates.get(new["template"]))):
+        raise ValueError("Choose a style from your Styles library.")
+    if "logo_enabled" in new and not isinstance(new["logo_enabled"], bool):
+        raise ValueError("Choose whether to show the campaign watermark.")
     if isinstance(data.get("autopost"), dict):
         new["autopost"] = {**old.get("autopost", {}), **data["autopost"]}
     if isinstance(data.get("rules"), dict):
@@ -351,7 +403,7 @@ def lib_edit(key: str, data: dict):
         have = [t.lower() for t in old["hashtags"]]
         added = [t for t in brief_tags(new["brief"]) if t.lower() not in have][:max(0, 12 - len(have))]
         new["hashtags"] = old["hashtags"] + added
-    e = _campaign({**old, **new})
+    e = _campaign({**old, **new, **_pay({**old, **new}, strict=True)})
     if not e:
         raise ValueError("Give the campaign a name.")
     if e["color"] < 0:
@@ -619,9 +671,9 @@ def clip_extras(c: dict, key="") -> dict:
     """What a clip's campaign puts on the video, for the renderer: its logo and its small text."""
     e = campaign(c, key)
     out = {}
-    f = logo_path(c, key)
+    f = logo_path(c, key) if e and e["logo_enabled"] else None
     if f:
-        out["logo"] = {"path": str(f), "pos": e["logo_pos"], "size": e["logo_size"]}
+        out["logo"] = {"path": str(f), "pos": e["logo_pos"], "size": e["logo_size"], "x": e["logo_x"], "y": e["logo_y"]}
     if e and e["overlay_text"]:
         out["note"] = e["overlay_text"]
     return out

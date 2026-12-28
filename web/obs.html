@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS Library · PeakCut</title>
+<link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--brand:#FF8B33;--brand-press:#F27A1F;--brand-ink:#2A1A12;--brand-soft:#FFF2E8;--brand-line:#FFD9BC;--brand-deep:#A9480A;
+--frame:#1E1612;--frame-2:#2C221D;--frame-line:rgba(255,255,255,.08);--frame-text:#F4EEEA;--frame-dim:#A99A91;
+--bg:#FFFFFF;--muted:#F7F4F1;--line:#EEE8E4;--line-2:#E1D9D3;--text:#211813;--dim:#6D6159;--faint:#A0948C;
+--good:#0F8A57;--good-soft:#E6F6EE;--bad:#D3343F;--bad-soft:#FDECEE;--warn:#8A5A00;--warn-soft:#FFF4E0;
+--r-lg:16px;--r:12px;--r-sm:8px;color-scheme:light}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--frame);color:var(--text);font:14px/1.5 "Geist","Segoe UI",system-ui,sans-serif;height:100vh;display:grid;grid-template-columns:240px minmax(0,1fr)}
+aside{background:var(--frame);color:var(--frame-text);padding:18px 14px;display:flex;flex-direction:column;gap:14px}
+aside .logo{height:34px}aside h1{font-size:16px;margin:0}aside p{margin:0;color:var(--frame-dim);font-size:12px}
+aside a{color:var(--frame-text);text-decoration:none;font-size:13px;padding:8px 10px;border-radius:8px}
+aside a:hover{background:var(--frame-2)}aside nav{display:flex;flex-direction:column;gap:2px}
+main{background:var(--bg);margin:8px 8px 8px 0;border-radius:var(--r-lg);height:calc(100vh - 16px);overflow-y:auto;padding:22px 28px}
+h2{font-size:18px;margin:0 0 2px}h3{font-size:14px;margin:0 0 8px}
+p{margin:0}.sub{color:var(--dim);font-size:13px}.faint{color:var(--faint);font-size:12px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.grow{flex:1}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
+.card.soft{background:var(--muted);border-color:transparent}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{height:34px;padding:0 13px;border-radius:8px;border:1px solid var(--line-2);background:#fff;color:var(--text);font-weight:500;cursor:pointer}
+.btn:hover{border-color:var(--brand);color:var(--brand-deep)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}.btn.primary:hover{background:var(--brand-press);color:var(--brand-ink)}
+.btn.quiet{background:transparent;border-color:transparent;color:var(--dim)}.btn.quiet:hover{background:var(--muted);color:var(--text)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,select,textarea{height:34px;border:1px solid var(--line-2);border-radius:8px;background:#fff;padding:0 10px;font:inherit;color:inherit}
+textarea{height:auto;min-height:64px;padding:8px 10px;resize:vertical}
+.vis-check{width:18px;height:18px;margin:2px 0;vertical-align:middle}.obs-bulk{margin:12px 0}.obs-bulk button{min-height:36px}
+label.ck{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--dim)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:var(--muted);color:var(--dim);font-size:12px}
+.pill.ok{background:var(--good-soft);color:var(--good)}.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+#liblist{min-width:0}
+.recording-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+.recording-table-scroll:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.recording-table-scroll table{width:max-content;min-width:100%}
+.recording-table-scroll :is(th,td){white-space:nowrap;overflow-wrap:normal;word-break:normal}
+th{font-size:12px;color:var(--faint);font-weight:500}
+tr:last-child td{border-bottom:0}
+.track{display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0}
+.bar{height:8px;border-radius:999px;background:var(--muted);overflow:hidden}.bar i{display:block;height:100%;background:var(--brand);width:0;transition:width .4s ease}
+.notice{padding:10px 12px;border-radius:10px;background:var(--warn-soft);color:var(--warn);font-size:13px;margin:10px 0}
+.notice.bad{background:var(--bad-soft);color:var(--bad)}.notice.ok{background:var(--good-soft);color:var(--good)}
+.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:14px}
+#mobile-nav{display:none}
+@media(max-width:1000px){
+  .split{grid-template-columns:minmax(0,1fr)}body{grid-template-columns:minmax(0,1fr)}aside{display:none}main{margin:8px;padding:16px}
+  #mobile-nav{display:block;margin-bottom:12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--muted)}
+  #mobile-nav summary{cursor:pointer;padding:11px 12px;min-height:44px;font-weight:600}
+  #mobile-nav nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0 8px 8px}
+  #mobile-nav nav a{display:flex;align-items:center;padding:8px;min-height:44px}
+}
+video{width:100%;max-height:360px;border-radius:10px;background:#000}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+a{color:var(--brand-deep)}
+</style>
+</head>
+<body>
+<aside>
+  <img class="logo" src="/brand/logo.svg" alt="PeakCut" onerror="this.replaceWith(Object.assign(document.createElement('b'),{textContent:'PeakCut'}))">
+  <div><h1>OBS Library</h1><p>Finished recordings, transcripts and Shorts. Admin only.</p></div>
+  <nav>
+    <a href="/app">← Back to PeakCut</a>
+    <a href="#library">Recordings</a>
+    <a href="#jobs">Processing</a>
+    <a href="#shorts">Shorts</a>
+  </nav>
+  <div class="faint" id="side"></div>
+</aside>
+<main>
+  <details id="mobile-nav">
+    <summary>☰ Menu</summary>
+    <nav aria-label="OBS navigation">
+      <a href="/app">← Back to PeakCut</a>
+      <a href="#library">Recordings</a>
+      <a href="#jobs">Processing</a>
+      <a href="#shorts">Shorts</a>
+    </nav>
+  </details>
+  <div class="top">
+    <div class="grow"><h2>OBS Library</h2><p class="sub" id="subt">Only finished recordings from the server's fixed folder. Originals are never changed.</p></div>
+    <button class="btn" data-act="refresh">Refresh</button>
+  </div>
+  <div id="banner"></div>
+
+  <section id="library">
+    <div class="split">
+      <div>
+        <div class="card">
+          <div class="row"><h3 class="grow">Recordings</h3><span class="faint" id="libcount"></span></div>
+          <div id="liblist"></div>
+          <div class="row" style="margin-top:12px"><button class="btn" data-act="prev">Previous</button><button class="btn" data-act="next">Next</button><button class="btn quiet" data-act="checkmore">Check a few now</button></div>
+        </div>
+      </div>
+      <div>
+        <div class="card" id="detail"><h3>Choose a recording</h3><p class="sub">Its two tracks, its length, and what may be done with it.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="jobs" style="margin-top:18px">
+    <div class="card"><h3>Processing</h3><p class="sub">One recording at a time, and only while the machine is free. Nothing starts by itself.</p><p class="sub jobs-list-message" role="status"></p><div id="joblist"></div></div>
+  </section>
+
+  <section id="shorts" style="margin-top:18px">
+    <div class="card"><h3>Shorts</h3><p class="sub">Made by PeakCut's normal job pipeline from the finished video. Review before anything is uploaded.</p><p class="sub shorts-list-message" role="status"></p><div id="shortlist"></div></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const S = {offset:0, limit:12, list:null, detail:null, jobs:[], shorts:[], summary:null, busy:false,
+  archive:null, removed:{jobs:false,shorts:false}, picks:{jobs:new Set(),shorts:new Set()}, writing:false};
+const terminal = new Set(["done","error","cancelled","failed","skipped"]);
+
+function esc(v){ return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function dur(s){ s=Math.round(Number(s)||0); const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60; return h?`${h}h ${m}m`:`${m}m ${x}s`; }
+function size(n){ n=Number(n)||0; return n>=1e9?`${(n/1e9).toFixed(2)} GB`:`${Math.max(1,Math.round(n/1e6))} MB`; }
+function ago(t){ const s=Math.max(0,Math.round(Date.now()/1000-Number(t||0))); return s<60?`${s}s ago`:s<3600?`${Math.round(s/60)}m ago`:s<86400?`${Math.round(s/3600)}h ago`:`${Math.round(s/86400)}d ago`; }
+function wib(t){ try { return new Date(t*1000).toLocaleString("en-GB",{timeZone:"Asia/Jakarta",dateStyle:"medium",timeStyle:"short"})+" WIB"; } catch(e){ return ""; } }
+async function api(path, opts={}){
+  const r = await fetch(path, {credentials:"same-origin", headers:{"Content-Type":"application/json", ...(opts.headers||{})}, ...opts});
+  let body = null; try { body = await r.json(); } catch(e){}
+  if(!r.ok) throw new Error((body && (body.detail || body.why)) || `Request failed (${r.status})`);
+  return body;
+}
+function banner(msg, kind=""){
+  $("#banner").innerHTML = msg ? `<div class="notice ${kind}">${esc(msg)}</div>` : "";
+}
+async function loadSummary(){
+  try { S.summary = await api("/api/obs/summary");
+    $("#side").textContent = `${S.summary.recordings} finalized · ${S.summary.jobs} jobs · ${S.summary.shorts} Shorts`;
+    $("#subt").textContent = `Language spoken: ${S.summary.language}. A recording must rest ${Math.round((S.summary.settle_seconds||300)/60)} minutes before it is read. Test previews up to ${Math.round((S.summary.test_max_seconds||600)/60)} minutes.`;
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function loadList(more=false){
+  try {
+    const d = await api(`/api/obs/library?offset=${S.offset}&limit=${S.limit}&check=${more?1:0}`);
+    S.list = d;
+    $("#libcount").textContent = `${d.total} ready · ${d.checking_total} waiting to be read`;
+    if(!d.recordings.length){
+      $("#liblist").innerHTML = `<p class="sub" style="padding:10px 0">No finished recordings here yet.${d.checking_total?` ${d.checking_total} file(s) are waiting to be read once.`:""}</p>`;
+    } else {
+      $("#liblist").innerHTML = `<div class="recording-table-scroll" role="region" aria-label="Recordings table, scroll horizontally" tabindex="0"><table><thead><tr><th>Recording</th><th>Length</th><th>State</th><th></th></tr></thead><tbody>` +
+        d.recordings.map(r => `<tr><td><b>${esc(r.name)}</b><div class="faint">${size(r.size)} · ${r.ready?"readable":"not ready"}</div></td>
+          <td>${dur(r.duration)}<div class="faint">${r.short_test?"short test":"long recording"}</div></td>
+          <td><span class="pill ok">${r.short_test?"short test":"ready"}</span></td>
+          <td style="text-align:right"><button class="btn" data-act="open" data-id="${esc(r.id)}">Open</button></td></tr>`).join("") +
+        `</tbody></table></div>`;
+    }
+    const extra = [];
+    if(d.checking.length) extra.push(`<p class="faint" style="margin-top:8px">Still to check once: ${d.checking.map(x=>esc(x.name)).join(", ")}</p>`);
+    if(d.rejected.length) extra.push(`<p class="faint" style="margin-top:8px">Not usable: ${d.rejected.map(x=>`${esc(x.name)} (${esc(x.why)})`).join("; ")}</p>`);
+    $("#liblist").innerHTML += extra.join("");
+    if(S.detail && S.detail.id) refreshDetail(S.detail.id, false);
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function openRecording(id){
+  try {
+    const d = await api(`/api/obs/library/${encodeURIComponent(id)}?check=1`);
+    S.detail = {...d.recording, label:d.label, processed:d.processed};
+    renderDetail(); history.replaceState(null,"",`#rec=${id}`);
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function refreshDetail(id, check=true){
+  try { const d = await api(`/api/obs/library/${encodeURIComponent(id)}?check=${check?1:0}`);
+    const form = $("#shortform");
+    if(S.detail?.id !== id || (form && !form.hidden)) return;
+    S.detail = {...d.recording, label:d.label, processed:d.processed}; renderDetail();
+  } catch(e){}
+}
+function renderDetail(){
+  const r = S.detail; if(!r){ return; }
+  const l = r.label || {platform:"unknown", game:"unknown", source:"unknown"};
+  const sug = l.suggestion;
+  const p = r.processed;
+  const tracks = (r.audio||[]).map(a=>`<div class="track"><span class="pill">${esc(a.role)}</span><span>track ${a.index}</span><span class="faint">${esc(a.codec)} · ${a.channels} channel(s)</span></div>`).join("");
+  $("#detail").innerHTML = `
+    <div class="row"><h3 class="grow">${esc(r.name)}</h3><span class="pill ${r.ready?"ok":"bad"}">${r.ready?"ready":esc(r.why)}</span></div>
+    <p class="faint">${dur(r.duration)} · ${size(r.size)} · ${r.video.width}×${r.video.height} ${esc(r.video.codec)}</p>
+    <div style="margin:10px 0">${tracks}</div>
+    <p class="sub">Track 1 is the game, track 2 is the mic. ${r.short_test?"This is a short test (10 minutes or less).":"This is a long recording; processing is explicit and takes a while."}</p>
+    <div class="row" style="margin:12px 0">
+      <a class="btn" href="/api/obs/library/${esc(r.id)}/source" target="_blank" rel="noopener">Preview original</a>
+      <button class="btn primary" data-act="process" data-id="${esc(r.id)}" ${r.ready?"":"disabled"}>Process${r.short_test?" preview":""}</button>
+      <label class="ck"><input type="checkbox" id="gameonly"> Game only (no mic)</label>
+    </div>
+
+    <div class="card soft">
+      <div class="row"><h3 class="grow">Game</h3><span class="pill">${esc(l.source)}</span></div>
+      <p class="sub">Platform: <b>${esc(l.platform)}</b> · Game: <b>${esc(l.game)}</b></p>
+      ${sug ? `<p class="faint" style="margin:8px 0 0">Suggestion: ${esc(sug.platform)} / ${esc(sug.game)} (${Math.round((sug.confidence||0)*100)}%). ${esc(sug.why||"")}</p>` : ""}
+      <div class="row" style="margin-top:10px">
+        <button class="btn" data-act="detect" data-id="${esc(r.id)}">Detect game</button>
+        <label class="ck"><input type="checkbox" id="consent"> I agree to send ${S.summary?.game_ai?.ready?"3 preview frames":"nothing (local only)"}</label>
+      </div>
+      <p class="faint" style="margin-top:8px">${esc(S.summary?.game_ai?.reason || "")} A suggestion is never applied by itself.</p>
+      <div class="row" style="margin-top:10px">
+        <input id="platform" placeholder="Platform" value="${esc(l.platform==="unknown"?"":l.platform)}" style="flex:1;min-width:120px">
+        <input id="game" placeholder="Game or experience" value="${esc(l.game==="unknown"?"":l.game)}" style="flex:1;min-width:140px">
+        <button class="btn primary" data-act="savelabel" data-id="${esc(r.id)}">Save label</button>
+      </div>
+    </div>
+
+    ${p ? `<div class="card soft" style="margin-top:12px">
+      <div class="row"><h3 class="grow">Finished video</h3><span class="pill ok">${esc(p.state)}</span></div>
+      <p class="faint">${dur(p.duration)} · ${p.words_count||0} words · ${p.game_only?"game audio only":"game + mic"}</p>
+      <video controls preload="metadata" src="/api/obs/jobs/${esc(p.id)}/preview"></video>
+      <div class="row" style="margin-top:10px">
+        <a class="btn" href="/api/obs/jobs/${esc(p.id)}/transcript.srt" target="_blank" rel="noopener">Subtitles (SRT)</a>
+        <a class="btn" href="/api/obs/jobs/${esc(p.id)}/transcript.txt?download=1">Transcript (TXT)</a>
+        <span class="grow"></span>
+        <button class="btn primary" data-act="short" data-id="${esc(p.id)}" aria-controls="shortform" aria-expanded="false">Make Shorts…</button>
+      </div>
+      <div id="shortform" hidden style="margin-top:12px">
+        <div class="row">
+          <select id="shortmode"><option value="manual">Cut by hand</option><option value="auto">Find moments with AI</option></select>
+          <input id="shortstart" type="number" step="0.1" min="0" placeholder="Start (s)" style="width:110px">
+          <input id="shortend" type="number" step="0.1" min="0" placeholder="End (s)" style="width:110px">
+          <button class="btn primary" data-act="makeshort" data-id="${esc(p.id)}">Make</button>
+        </div>
+        <label class="ck"><input type="checkbox" id="shorttextconsent"> Allow PeakCut to send transcript text to the configured AI for moment selection, translation, and metadata. No audio, video, or images are sent for Shorts.</label>
+        <p class="faint" style="margin-top:6px">Without permission, Cut by hand keeps captions in the original language and stays local.</p>
+        <p id="shortnotice" class="sub" role="status" aria-live="polite" style="margin-top:8px"></p>
+      </div>
+    </div>` : ""}
+  `;
+}
+async function detectGame(id){
+  const consent = $("#consent")?.checked === true;
+  try {
+    const d = await api(`/api/obs/library/${encodeURIComponent(id)}/detect-game`, {method:"POST", body:JSON.stringify({consent, frames:3})});
+    banner(d.reason || "A suggestion was made.", d.used==="ai"?"":"");
+    await refreshDetail(id, false);
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function saveLabel(id){
+  try {
+    await api(`/api/obs/library/${encodeURIComponent(id)}/label`, {method:"PUT", body:JSON.stringify({platform:$("#platform").value, game:$("#game").value})});
+    banner("Label saved. It is the one PeakCut will use.", "ok");
+    await refreshDetail(id, false);
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function processRecording(id){
+  try {
+    const gameOnly = $("#gameonly")?.checked === true;
+    const shortTest = S.detail?.short_test === true;
+    if(!shortTest && !window.confirm("Process this long recording? It runs for a while and waits while PeakCut is busy.")) return;
+    const body = {preview: shortTest, game_only: gameOnly};
+    if(!shortTest) body.confirm_long = true;
+    const d = await api(`/api/obs/library/${encodeURIComponent(id)}/process`, {method:"POST", body:JSON.stringify(body)});
+    banner("Added to the one-at-a-time queue. It waits while the machine is busy.", "ok");
+    await loadJobs();
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function getArchive(){
+  try { return await api("/api/obs/list-archive"); } catch { return null; }
+}
+function listing(kind, rows, limit){
+  const ids = new Set(S.archive?.[kind] || []);
+  return rows.filter(x=>ids.has(x.id)===S.removed[kind]).slice(0,limit);
+}
+function pickCell(kind, row, allowed, label){
+  return `<td>${allowed ? `<input type="checkbox" class="vis-check" data-item-kind="${kind}" data-item="${esc(row.id)}" aria-label="Select ${esc(label)}" ${S.picks[kind].has(row.id)?"checked":""}>` : ""}</td>`;
+}
+function toolbar(kind, rows){
+  if(!S.archive) return "";
+  const hasRemoved = S.archive[kind]?.length > 0;
+  return `<div class="row obs-bulk" data-bulk="${kind}">
+    ${rows ? `<label class="ck"><input type="checkbox" class="vis-check" data-all="${kind}"> Select all shown</label>
+    <button class="btn" data-act="bulkarchive" data-kind="${kind}" disabled>${S.removed[kind]?"Restore selected":"Delete selected"}</button>` : ""}
+    ${hasRemoved || S.removed[kind] ? `<button class="btn quiet" data-act="showremoved" data-kind="${kind}">${S.removed[kind]?"Back to items":"Show removed"}</button>` : ""}
+  </div>`;
+}
+const zone = kind => $(kind==="jobs" ? "#joblist" : "#shortlist");
+function bulkStatus(kind){
+  const area=zone(kind), checks=[...area.querySelectorAll("[data-item]")];
+  const selected=checks.filter(x=>x.checked).length;
+  const all=area.querySelector("[data-all]"), btn=area.querySelector('[data-act="bulkarchive"]');
+  if(all){all.checked=selected>0&&selected===checks.length;all.indeterminate=selected>0&&selected<checks.length;all.disabled=!checks.length;}
+  if(btn)btn.disabled=!selected||S.writing;
+}
+async function writeArchive(kind){
+  const picks=[...zone(kind).querySelectorAll("[data-item]:checked")].map(c=>c.dataset.item);
+  if(S.writing||!picks.length)return;
+  const archived=!S.removed[kind];
+  if(archived&&!window.confirm(`Remove ${picks.length} selected item(s) from this list? Files and YouTube posts are kept. You can restore items later.`))return;
+  S.writing=true;bulkStatus(kind);
+  try {
+    S.archive=await api("/api/obs/list-archive",{method:"POST",body:JSON.stringify({kind,ids:picks,archived})});
+    S.picks[kind].clear();
+    $("."+kind+"-list-message").textContent=archived?"Removed from list. No files were deleted.":"Selected items restored.";
+    await (kind==="jobs"?loadJobs():loadShorts());
+  } catch(e){ $("."+kind+"-list-message").textContent=e.message; }
+  finally { S.writing=false;bulkStatus(kind); }
+}
+async function loadJobs(){
+  try {
+    S.jobs = await api("/api/obs/jobs");
+    const rows = listing("jobs",S.jobs,12).map(j => `<tr>
+      ${pickCell("jobs",j,S.archive && (S.removed.jobs || terminal.has(j.state)),j.source_name||"recording")}
+      <td><b>${esc(j.source_name||"recording")}</b><div class="faint">${esc(j.state)} · ${esc(j.stage||"")}</div>
+        <div class="bar" style="margin-top:6px"><i style="width:${Math.round((j.progress||0)*100)}%"></i></div></td>
+      <td>${j.state==="done"?`<a href="/api/obs/jobs/${esc(j.id)}/preview" target="_blank" rel="noopener">Preview</a>`:`<span class="faint">${esc(j.error||"")}</span>`}</td>
+      <td style="text-align:right">${j.cancel?`<button class="btn quiet" data-act="cancel" data-id="${esc(j.id)}">Cancel</button>`:""}</td></tr>`).join("");
+    $("#joblist").innerHTML = toolbar("jobs",rows) + (rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="sub">${S.removed.jobs?"No removed items.":"Nothing has been processed yet."}</p>`);
+    bulkStatus("jobs");
+  } catch(e){}
+}
+function toggleShortForm(button){
+  const form = $("#shortform");
+  if(!form) return;
+  form.hidden = !form.hidden;
+  button.setAttribute("aria-expanded", String(!form.hidden));
+  if(!form.hidden){
+    form.scrollIntoView({block:"nearest"});
+    $("#shortmode")?.focus({preventScroll:true});
+  }
+}
+async function makeShort(jobId, button){
+  const r = S.detail;
+  const notice = $("#shortnotice");
+  if(!notice || r?.processed?.id !== jobId) return;
+  const status = (message, bad=false) => {
+    notice.textContent = message;
+    notice.className = bad ? "notice bad" : "sub";
+  };
+  try {
+    const mode = $("#shortmode").value;
+    const consent = $("#shorttextconsent").checked === true;
+    const body = {mode, transcript_consent:consent};
+    if(mode==="manual"){
+      const start = $("#shortstart"), end = $("#shortend");
+      if(start.value.trim()==="" || end.value.trim()===""){
+        status("Enter a start and an end time in seconds.", true); return;
+      }
+      body.start = Number(start.value);
+      body.end = Number(end.value);
+      const length = body.end - body.start;
+      if(!(body.start>=0 && body.end<=Number(r.processed.duration)+0.5 && length>=5 && length<=180)){
+        status("Choose 5 to 180 seconds within the video.", true); return;
+      }
+    } else if(!consent){
+      status("Allow PeakCut to send the transcript text for AI, or choose Cut by hand.", true); return;
+    }
+    button.disabled = true;
+    status("Adding to PeakCut’s queue…");
+    await api(`/api/obs/library/${encodeURIComponent(r.id)}/shorts`, {method:"POST", body:JSON.stringify(body)});
+    status("Added to the Shorts queue. Nothing was uploaded.");
+    $("#shorttextconsent").checked = false;
+    await loadShorts();
+  } catch(e){ status(e.message, true); }
+  finally { button.disabled = false; }
+}
+async function loadShorts(){
+  try {
+    S.shorts = await api("/api/obs/shorts");
+    const rows = listing("shorts",S.shorts,10).map(s => `<tr>
+      ${pickCell("shorts",s,S.archive && (S.removed.shorts || terminal.has(s.job_status)),"Shorts batch")}
+      <td><b>${esc(s.mode==="manual"?"Hand-cut Short":"Short from the mic words")}</b>
+        <div class="faint">${esc(s.job_status)} · ${esc(s.job_stage||"")}${s.clips.length?` · ${s.clips.length} clip(s)`:""}</div></td>
+      <td>${s.upload.uploaded?`<span class="pill ok">private</span> ${s.upload.scheduled?`<span class="pill ok">${esc(wib(Date.parse(s.upload.slot_utc)/1000))}</span>`:""}`:`<span class="faint">not uploaded</span>`}</td>
+      <td style="text-align:right">${s.clips.length?`<button class="btn" data-act="uploadpreview" data-id="${esc(s.id)}">Upload privately…</button>`:`<span class="faint">making</span>`}</td></tr>`).join("");
+    $("#shortlist").innerHTML = toolbar("shorts",rows) + (rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="sub">${S.removed.shorts?"No removed items.":"No Shorts yet."}</p>`);
+    bulkStatus("shorts");
+  } catch(e){}
+}
+async function uploadPreview(sid, made){
+  try {
+    const q = made === false ? "?made_for_kids=0" : made === true ? "?made_for_kids=1" : "";
+    const d = await api(`/api/obs/shorts/${encodeURIComponent(sid)}/upload/preview${q}`);
+    S.pending = {sid, d};
+    const ready = !!(d.allowed_channel && d.uploads_switched_on && d.adapter_ready && d.audience_confirmed);
+    banner(`${d.title} — Private, ${d.audience||"audience not confirmed"}, channel ${d.channel||"not allowed"}. ${d.why||""}`, ready?"":"bad");
+    let box = document.getElementById("upbox");
+    if(!box){ box = document.createElement("div"); box.className = "card soft"; box.id = "upbox"; $("#shortlist").prepend(box); }
+    const canSchedule = !!(d.allowed_channel && d.uploads_switched_on && d.adapter_ready);
+    box.innerHTML = `<h3>Upload preview</h3>
+      <p class="sub">${esc(d.description||"No description")}</p>
+      <p class="faint">Privacy: Private · Audience: ${esc(d.audience||"not confirmed")} · ${esc(d.channel||"no allow-listed channel")}</p>
+      <div class="row" style="margin-top:10px"><label class="ck"><input type="checkbox" id="audconfirm" ${d.audience_confirmed?"checked":""}> This video is not made for kids (required)</label></div>
+      <div class="row" style="margin-top:8px"><label class="ck"><input type="checkbox" id="upconfirm"> I confirm this Private upload</label>
+      <button class="btn primary" data-act="uploadgo" data-id="${esc(sid)}" ${ready?"":"disabled"}>Upload Private</button></div>
+      <div class="row" style="margin-top:10px"><input id="slot" placeholder="Schedule (WIB), e.g. 2026-12-15 10:00" style="flex:1">
+      <button class="btn" data-act="schedpreview" data-id="${esc(sid)}" ${canSchedule?"":"disabled"}>Preview schedule</button></div>`;
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function uploadGo(sid){
+  const d = S.pending?.d; if(!d) return;
+  if(!$("#audconfirm")?.checked || d.audience_confirmed !== true || typeof d.made_for_kids !== "boolean"){
+    banner("Tick the audience checkbox first; it is never guessed.", "bad"); return;
+  }
+  if(!$("#upconfirm")?.checked){ banner("Tick the confirmation first.", "bad"); return; }
+  try {
+    const p = await api(`/api/obs/shorts/${encodeURIComponent(sid)}/upload/private`, {method:"POST", body:JSON.stringify({confirm:true, audience_confirmed:true, made_for_kids:d.made_for_kids, confirm_token:d.confirm_token, at:d.confirm_at})});
+    banner(`Uploaded privately and read back from YouTube (${p.remote_id}).`, "ok"); await loadShorts();
+  } catch(e){ banner(e.message, "bad"); }
+}
+function parseWib(v){
+  const m = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
+  if(!m) return null;
+  return Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]-7, +m[5], 0)/1000;
+}
+async function schedPreview(sid){
+  const at = parseWib($("#slot")?.value || "");
+  if(!at){ banner("Type a WIB time like 2026-12-15 10:00.", "bad"); return; }
+  try {
+    const d = await api(`/api/obs/shorts/${encodeURIComponent(sid)}/schedule/preview`, {method:"POST", body:JSON.stringify({publish_at:at})});
+    S.pending = {...(S.pending||{}), sched:d, sid};
+    banner(`Would schedule ${d.slot_wib} (${d.slot_utc} UTC). ${d.taken?"That slot is taken; nothing is replaced.":""}`, d.taken?"bad":"");
+    const box = $("#upbox"); if(box){
+      const b = document.createElement("div"); b.className="row"; b.style.marginTop="8px";
+      b.innerHTML = `<label class="ck"><input type="checkbox" id="schconfirm"> I confirm this schedule</label><button class="btn primary" data-act="schedgo" data-id="${esc(sid)}">Schedule</button>`;
+      box.appendChild(b);
+    }
+  } catch(e){ banner(e.message, "bad"); }
+}
+async function schedGo(sid){
+  const d = S.pending?.sched; if(!d) return;
+  if(!$("#schconfirm")?.checked){ banner("Tick the confirmation first.", "bad"); return; }
+  try {
+    const p = await api(`/api/obs/shorts/${encodeURIComponent(sid)}/schedule`, {method:"POST", body:JSON.stringify({confirm:true, publish_at:d.publish_at, confirm_token:d.confirm_token, at:d.confirm_at})});
+    banner(`Scheduled and read back: ${p.slot_wib} (${p.slot_utc} UTC).`, "ok"); await loadShorts();
+  } catch(e){ banner(e.message, "bad"); }
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if(!b) return;
+  const a = b.dataset.act, id = b.dataset.id;
+  try {
+    if(a==="refresh"){ await Promise.all([loadSummary(), loadList(), loadJobs(), loadShorts()]); }
+    if(a==="prev"){ S.offset = Math.max(0, S.offset - S.limit); await loadList(); }
+    if(a==="next"){ if(S.list && S.offset + S.limit < S.list.total){ S.offset += S.limit; await loadList(); } }
+    if(a==="checkmore"){ await loadList(true); }
+    if(a==="open"){ await openRecording(id); }
+    if(a==="detect"){ await detectGame(id); }
+    if(a==="savelabel"){ await saveLabel(id); }
+    if(a==="process"){ await processRecording(id); }
+    if(a==="cancel"){ await api(`/api/obs/jobs/${encodeURIComponent(id)}/cancel`, {method:"POST"}); await loadJobs(); }
+    if(a==="bulkarchive"){ await writeArchive(b.dataset.kind); return; }
+    if(a==="showremoved"){
+      const kind=b.dataset.kind;
+      S.removed[kind]=!S.removed[kind]; S.picks[kind].clear();
+      await (kind==="jobs"?loadJobs():loadShorts()); return;
+    }
+    if(a==="short"){ toggleShortForm(b); }
+    if(a==="makeshort"){ await makeShort(id, b); }
+    if(a==="uploadpreview"){ await uploadPreview(id); }
+    if(a==="uploadgo"){ await uploadGo(id); }
+    if(a==="schedpreview"){ await schedPreview(id); }
+    if(a==="schedgo"){ await schedGo(id); }
+  } catch(err){ banner(err.message, "bad"); }
+  b.disabled = false;
+});
+document.addEventListener("change", async e => {
+  const t=e.target, kind=t.dataset.itemKind||t.dataset.all;
+  if(kind){
+    const set=S.picks[kind];
+    if(t.dataset.all){
+      for(const box of zone(kind).querySelectorAll("[data-item]")){
+        box.checked=t.checked;
+        if(t.checked)set.add(box.dataset.item);else set.delete(box.dataset.item);
+      }
+    }else if(t.checked)set.add(t.dataset.item);else set.delete(t.dataset.item);
+    bulkStatus(kind); return;
+  }
+  if(e.target && e.target.id === "audconfirm" && S.pending?.sid){
+    const checked = e.target.checked === true;
+    await uploadPreview(S.pending.sid, checked ? false : null);
+  }
+});
+new MutationObserver(() => {
+  const sel = document.getElementById("shortmode");
+  if(sel && !sel.dataset.wired){ sel.dataset.wired="1"; sel.addEventListener("change", () => {
+    const manual = sel.value === "manual";
+    const a = document.getElementById("shortstart"), b = document.getElementById("shortend");
+    if(a) a.disabled = !manual; if(b) b.disabled = !manual;
+  }); }
+}).observe(document.body, {childList:true, subtree:true});
+(async function start(){
+  S.archive = await getArchive();
+  await loadSummary(); await loadList(); await loadJobs(); await loadShorts();
+  const m = location.hash.match(/rec=([a-f0-9]{32})/); if(m) openRecording(m[1]);
+  const page = $("main");
+  const poll = (fn, ms) => {
+    const timer = setInterval(() => {
+      if(!page.isConnected){ clearInterval(timer); return; }
+      if(!document.hidden) fn();
+    }, ms);
+  };
+  poll(() => { loadJobs(); loadShorts(); }, 5000);
+  poll(() => { if(S.detail) refreshDetail(S.detail.id, false); }, 10000);
+  poll(loadSummary, 20000);
+})();
+</script>
+</body>
+</html>

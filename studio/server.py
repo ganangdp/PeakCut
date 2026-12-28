@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import asynccontextmanager
 import threading
 import time
 import traceback
@@ -24,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from . import admin as admins
 from . import campaigns, discover, rising
 from . import account, agents, load, shortcut, storage, updates
-from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
+from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, obs, posting,
                profiles, render, safe, templates, transcribe, usage)
 
 from . import tools as _tools  # noqa: E402
@@ -279,7 +280,7 @@ class Gate:
                     # redirects and errors are never kept by a CDN: a "not found" for a clip that is still being
                     # made, or a sign-in redirect, must not be shown to anyone later
                     h.append((b"cache-control", b"private, no-store"))
-                if path.startswith(("/app", "/admin", "/api/", "/auth/", "/reset", "/media/")):
+                if path.startswith(("/app", "/admin", "/api/", "/auth/", "/reset", "/media/", "/obs")):
                     h.append((b"x-robots-tag", b"noindex, nofollow"))
             await send(message)
 
@@ -871,6 +872,7 @@ def status(request: Request):
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief(),
             "cap_langs": brain.CAP_LANGS,
+            "obs": obs.enabled_for(me_, getattr(request.state, "agent_token", None)),
             "waiting_posts": posting.waiting(), "posted_posts": posting.posted(), "release": config.RELEASE}
 
 
@@ -1387,6 +1389,8 @@ def clip_text(jid: str, cid: str, body: dict = Body(...)):
 def clip_write(jid: str, cid: str):
     """Ask the AI for a new title, description and hashtags for one clip. Returned to the page, not saved."""
     job, clip = _clip_or_404(jid, cid)
+    if job.get("obs") and (job.get("obs") or {}).get("text_consent") is not True:
+        raise HTTPException(403, "This OBS job does not allow sending transcript text to AI. Edit the metadata by hand.")
     _throttle("clipwrite:" + ctx.uid(), 20, 600, "That's a lot of rewrites in a short time. Wait a few minutes.")
     usage.set_context(job.get("creator"), job.get("title") or "")
     try:
@@ -1505,6 +1509,235 @@ def delete_my_account(request: Request, body: dict = Body(...)):
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth.cookie_args("x")["key"], path="/")
     return resp
+
+
+# ================================================================ OBS Library (admin only, off by default)
+def _obs_admin(request: Request):
+    """The one gate for every OBS route. Disabled, unverified, agent token or not an admin: "not found"."""
+    u = getattr(request.state, "user", None)
+    if not obs.enabled_for(u, getattr(request.state, "agent_token", None)):
+        raise HTTPException(404)
+    return u
+
+
+def _obs_errors(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except obs.Unavailable as e:
+        raise HTTPException(404, str(e))
+    except obs.Busy as e:
+        raise HTTPException(409, str(e))
+    except obs.Bad as e:
+        raise HTTPException(400, str(e))
+    except obs.AdapterDisabled as e:
+        raise HTTPException(503, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, obs._scrub(str(e)))
+
+
+class _OpenedResponse(FileResponse):
+    """Serve an already-opened and identity-checked file descriptor: no path is reopened after the check."""
+
+    def __init__(self, opened, *, media_type=None, filename=None, headers=None):
+        super().__init__(opened.name, media_type=media_type, filename=filename, headers=headers,
+                         stat_result=opened.stat)
+        self._opened = opened
+
+    @asynccontextmanager
+    async def _open_file(self):
+        import anyio
+        wrapped = anyio.wrap_file(self._opened.file)
+        try:
+            yield wrapped
+        finally:
+            with anyio.CancelScope(shield=True):
+                await wrapped.aclose()
+
+    async def __call__(self, scope, receive, send):
+        # FileResponse's optional pathsend extension would reopen a path; always stream the verified descriptor.
+        if isinstance(scope, dict) and isinstance(scope.get("extensions"), dict) and \
+                "http.response.pathsend" in scope["extensions"]:
+            scope = dict(scope)
+            scope["extensions"] = {k: v for k, v in scope["extensions"].items()
+                                   if k != "http.response.pathsend"}
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._opened.close()
+
+
+def _obs_file(opened, **k):
+    try:
+        return _OpenedResponse(opened, **k)
+    except Exception:
+        opened.close()
+        raise
+
+
+@app.get("/obs")
+def obs_page(request: Request):
+    _obs_admin(request)
+    # Reuse the real application shell without granting iframe access or mixing CSS / handlers.
+    shell = (WEB / "index.html").read_text(encoding="utf-8")
+    obs_ui = (WEB / "obs.html").read_text(encoding="utf-8")
+    style = obs_ui.split("<style>", 1)[1].split("</style>", 1)[0]
+    style = style.replace(":root{", ":host{").replace("body{", ":host{")
+    style += ("\n:host{display:block;height:auto;background:none}"
+              "aside,#mobile-nav,.top h2{display:none!important}"
+              "main{height:auto;overflow:visible;margin:0;padding:0;background:none}")
+    body = obs_ui.split("<body>", 1)[1].split("<script>", 1)[0]
+    script = obs_ui.split("<script>", 1)[1].split("</script>", 1)[0]
+    payload = (f'<template id="obs-page-template"><style>{style}</style>{body}</template>'
+               '<script>window.mountObsLibrary = function(host){'
+               'const root = host.attachShadow({mode:"open"});'
+               'root.append(document.getElementById("obs-page-template").content.cloneNode(true));'
+               + script.replace("document.querySelector", "root.querySelector")
+                       .replace("document.getElementById", "root.getElementById")
+                       .replace("document.addEventListener", "root.addEventListener")
+                       .replace("document.body, {childList", "root, {childList")
+               + '};</script>')
+    marker = '<script src="/assets/gradient-ascii.js"></script>'
+    return HTMLResponse(shell.replace(marker, payload + marker, 1), headers={"Cache-Control": "private, no-cache"})
+
+
+@app.get("/api/obs/summary")
+def obs_summary(request: Request):
+    _obs_admin(request)
+    return _obs_errors(obs.summary)
+
+
+@app.get("/api/obs/library")
+def obs_library(request: Request, offset: int = 0, limit: int = 12, check: int = 0):
+    _obs_admin(request)
+    return _obs_errors(obs.list_page, offset, limit, bool(check))
+
+
+@app.get("/api/obs/library/{oid}")
+def obs_recording(oid: str, request: Request, check: int = 0):
+    _obs_admin(request)
+    return _obs_errors(obs.detail, oid, bool(check))
+
+
+@app.get("/api/obs/library/{oid}/source")
+def obs_source(oid: str, request: Request):
+    _obs_admin(request)
+    opened = _obs_errors(obs.open_source, oid)
+    return _obs_file(opened, media_type="video/x-matroska",
+                     headers={"Content-Disposition": 'inline; filename="recording.mkv"',
+                              "Cache-Control": "private, no-store"})
+
+
+@app.post("/api/obs/library/{oid}/process")
+def obs_process(oid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.request_process, oid, body)
+
+
+@app.get("/api/obs/list-archive")
+def obs_archive_list(request: Request):
+    _obs_admin(request)
+    return obs.item_archive()
+
+
+@app.post("/api/obs/list-archive")
+def obs_archive_update(request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.set_item_archive, body.get("kind"), body.get("ids"), body.get("archived"))
+
+
+@app.get("/api/obs/jobs")
+def obs_jobs(request: Request):
+    _obs_admin(request)
+    return obs.list_jobs()
+
+
+@app.get("/api/obs/jobs/{jid}")
+def obs_job(jid: str, request: Request):
+    _obs_admin(request)
+    rec = obs.job_public(jid)
+    if not rec:
+        raise HTTPException(404)
+    return rec
+
+
+@app.post("/api/obs/jobs/{jid}/cancel")
+def obs_cancel(jid: str, request: Request):
+    _obs_admin(request)
+    return _obs_errors(obs.cancel_job, jid)
+
+
+@app.get("/api/obs/jobs/{jid}/preview")
+def obs_preview(jid: str, request: Request):
+    _obs_admin(request)
+    opened = _obs_errors(obs.open_job_file, jid, "final.mp4")
+    return _obs_file(opened, media_type="video/mp4", headers={"Content-Disposition": 'inline; filename="video.mp4"',
+                                                              "Cache-Control": "private, max-age=60"})
+
+
+@app.get("/api/obs/jobs/{jid}/transcript.{ext}")
+def obs_transcript(jid: str, ext: str, request: Request, download: int = 0):
+    _obs_admin(request)
+    if ext not in ("srt", "txt"):
+        raise HTTPException(404)
+    opened = _obs_errors(obs.open_job_file, jid, f"transcript.{ext}")
+    return _obs_file(opened, media_type="text/plain; charset=utf-8",
+                     filename=f"transcript.{ext}" if download else None,
+                     headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/obs/library/{oid}/detect-game")
+def obs_detect(oid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.detect_game, oid, bool(body.get("consent")), body.get("frames") or 3)
+
+
+@app.put("/api/obs/library/{oid}/label")
+def obs_label(oid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.save_label, oid, body.get("platform"), body.get("game"))
+
+
+@app.delete("/api/obs/library/{oid}/label")
+def obs_label_clear(oid: str, request: Request):
+    _obs_admin(request)
+    return _obs_errors(obs.clear_label, oid)
+
+
+@app.post("/api/obs/library/{oid}/shorts")
+def obs_shorts_make(oid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.make_short, oid, body)
+
+
+@app.get("/api/obs/shorts")
+def obs_shorts(request: Request):
+    _obs_admin(request)
+    return obs.list_shorts()
+
+
+@app.get("/api/obs/shorts/{sid}/upload/preview")
+def obs_upload_preview(sid: str, request: Request, made_for_kids: str = ""):
+    _obs_admin(request)
+    audience = {"0": False, "1": True}.get(made_for_kids)
+    return _obs_errors(obs.upload_preview, sid, audience)
+
+
+@app.post("/api/obs/shorts/{sid}/upload/private")
+def obs_upload_private(sid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.upload_private, sid, body)
+
+
+@app.post("/api/obs/shorts/{sid}/schedule/preview")
+def obs_schedule_preview(sid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.schedule_preview, sid, body.get("publish_at"))
+
+
+@app.post("/api/obs/shorts/{sid}/schedule")
+def obs_schedule(sid: str, request: Request, body: dict = Body(...)):
+    _obs_admin(request)
+    return _obs_errors(obs.schedule_private, sid, body)
 
 
 @app.get("/media/{jid}/{name}")
@@ -1988,7 +2221,7 @@ def my_campaign_drop(key: str):
 def _listed_or_hand(body: dict) -> dict:
     camp = str(body.get("id") or "")
     if not camp:
-        return {k: body.get(k) for k in ("name", "url", "rate", "brief")}
+        return {k: body.get(k) for k in ("name", "url", *creators.PAY_FIELDS, "brief")}
     try:
         return campaigns.for_creator(camp)
     except LookupError:

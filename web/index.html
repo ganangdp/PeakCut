@@ -1142,8 +1142,10 @@ textarea.cmp-focus{min-height:64px;resize:vertical;line-height:1.5}
 .ph9 .pv-note{position:absolute;left:50%;transform:translate(-50%,-50%);max-width:90%;color:#fff;font-family:Poppins,sans-serif;font-weight:800;font-size:4cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 .5cqw #000,0 0 .5cqw #000,0 0 .5cqw #000}
 .ph9 .pv-note:empty{display:none}
 .ph9 .pv-cap{position:absolute;left:50%;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font-size:10cqw;-webkit-text-stroke:1.4cqw #000;paint-order:stroke fill;line-height:1}
-.ph9 .pv-logo{position:absolute;display:flex;align-items:center}
+.ph9 .pv-logo{position:absolute;z-index:5;display:flex;align-items:center}
 .ph9 .pv-logo img,.ph9 .pv-logo video{max-width:100%;max-height:100%;object-fit:contain}
+.ph9 .pv-logo.free,.cp9 .pv-logo.free{width:max-content;height:max-content}.ph9 .pv-logo.free img,.ph9 .pv-logo.free video,.cp9 .pv-logo.free img,.cp9 .pv-logo.free video{max-width:var(--wm-w);max-height:var(--wm-h)}
+.ph9 .wm-guide{inset:16% 18%;position:absolute;border:1px dashed #86efacc0;background:#86efac18;pointer-events:none;z-index:4}
 .ph9 .pv-logo.none{border:.6cqw dashed #ffffff73;border-radius:1.6cqw;justify-content:center;color:#ffffffa6;font-size:3.6cqw;font-weight:600}
 .ph9 .pv-logo.full{inset:0}
 .ph9 .pv-logo.full img,.ph9 .pv-logo.full video{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover}
@@ -1694,7 +1696,7 @@ a.cw-r:hover{background:#EDE3DB}a.cw-r:hover>svg{color:var(--text)}
 .cp9-hook:hover,.cp9-hook:focus{box-shadow:0 0 0 2px var(--brand)}.cp9-hook:empty{display:none}
 .cp9-note{position:absolute;left:0;right:0;text-align:center;color:#fff;font:600 3.4cqw Poppins,sans-serif}
 .cp9-cap{position:absolute;left:4%;right:4%;text-align:center;color:#fff;font-size:8.5cqw;line-height:1.1;-webkit-text-stroke:.5cqw #000;paint-order:stroke fill}
-.cp9 .pv-logo{position:absolute;display:flex;align-items:center}.cp9 .pv-logo img,.cp9 .pv-logo video{max-width:100%;max-height:100%;object-fit:contain}
+.cp9 .pv-logo{position:absolute;z-index:5;display:flex;align-items:center;pointer-events:none}.cp9 .pv-logo img,.cp9 .pv-logo video{max-width:100%;max-height:100%;object-fit:contain}
 .cp9 .pv-logo.full{inset:0}.cp9 .pv-logo.full img,.cp9 .pv-logo.full video{width:100%;height:100%;object-fit:cover}
 .cp9-tag{display:none}
 .ce2-r{display:flex;flex-direction:column;gap:10px;padding:12px 14px;overflow:auto;min-height:0;background:#fff;scrollbar-width:thin}
@@ -1727,9 +1729,7 @@ a.cw-r:hover{background:#EDE3DB}a.cw-r:hover>svg{color:var(--text)}
 .ce2-camp:hover{border-color:var(--cc)}.ce2-camp i{width:9px;height:9px;border-radius:3px;background:var(--cc);flex:none}.ce2-camp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ce2-camp svg{width:13px;height:13px;color:var(--faint)}
 .ce2 .ce-foot{padding-top:8px}
 .ce2 #schtp .sch-tcol{height:110px}
-@media (max-width:820px){.ce2{grid-template-columns:1fr;height:auto;max-height:calc(100vh - 16px);overflow:auto}.ce2-l{justify-content:center}.ce2-box{height:56vh}.ce2-r{overflow:visible}}
 #clipdlg #dposts:empty{display:none}
-@media (max-width:820px){.ce2{grid-template-columns:1fr;height:auto;max-height:calc(100vh - 16px);overflow:auto}.ce2-stage{height:52vh;flex:none}.ce2-r{overflow:visible}}
 
 /* ---- Clip editor, simple */
 .ce3 .ce2-r{gap:12px;padding:16px 18px}
@@ -1942,6 +1942,19 @@ textarea.cpg-in{height:auto;padding:8px 12px;resize:vertical}.cpg-in:focus{borde
 .vp-seek::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:#fff;border:0}
 .vp-seek::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:0}
 .vp:fullscreen video{object-fit:contain}
+/* A stacked editor has no fixed row height. Give the preview its own width and
+   let the 9:16 ratio size it, instead of making it 100% of an auto-height row. */
+@media (max-width:820px){
+  #clipdlg:has(.ce2){width:min(480px,calc(100vw - 16px));max-width:none}
+  .ce2{grid-template-columns:minmax(0,1fr);height:auto;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto}
+  .ce2-l{justify-content:center;min-width:0}
+  .ce2-box{flex:none;height:auto;width:min(100%,clamp(176px,30.375vh,300px));width:min(100%,clamp(176px,30.375dvh,300px))}
+  .ce2-vid{height:auto}
+  .ce2-r{overflow:visible;min-width:0}
+}
+@media (hover:none) and (pointer:coarse){
+  .vp .vp-bar{opacity:1;gap:4px;padding:20px 5px 5px}
+}
 .cw-r.run{background:var(--brand-soft)}
 .cw-s.run{display:inline-flex;align-items:center;gap:5px;color:var(--brand-deep)}
 .cw-spin{width:10px;height:10px;border-radius:50%;border:2px solid var(--brand);border-top-color:transparent;animation:schspin .7s linear infinite;flex:none}
@@ -2337,7 +2350,7 @@ const I = {
  "cal": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z\"/>",
  "cal_f": "<path d=\"M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,48H48V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24Z\"/>"
 };
-const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n]}</svg>`;
+const ic = n => `<svg viewBox="0 0 256 256" aria-hidden="true">${I[n] || ""}</svg>`;
 const navIc = (n, v) => ic(S.view === v && I[n + "_f"] ? n + "_f" : n);
 const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); };
 const clock = t => new Date(t * 1000).toLocaleString([], {weekday:"short", hour:"2-digit", minute:"2-digit"});
@@ -2813,6 +2826,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
     nav("discover", navIc("radio", "discover"), "Streamers", S.creators.length ? `<span class="count" title="Your streamers">${S.creators.length}</span>` : "") +
     nav("campaigns", navIc("money", "campaigns"), "Campaigns", S.mc.list.length ? `<span class="count" title="Your campaigns">${S.mc.list.length}</span>` : "") +
     (postSoon() ? "" : nav("schedule", navIc("cal", "schedule"), "Schedule", schDot())) +
+    (S.status.user?.role === "admin" && S.status.accounts !== false && S.status.obs ? `<a class="nav-item ${S.view === "obs" ? "on" : ""}" href="/obs" title="OBS Library" ${S.view === "obs" ? 'aria-current="page"' : ""} style="text-decoration:none">${ic("film")}<span class="label">OBS Library</span></a>` : "") +
     `<h4><span>Your streamers</span></h4>` +
     [...S.creators].sort((a, b) => (!!b.live_job - !!a.live_job) || (!!liveOn(b).length - !!liveOn(a).length)).map(c => nav("c:" + c.id, cav(c), c.name,
       c.live_job ? `<span class="sb-tag rec" title="Recording now"><i></i>Rec</span>`
@@ -2829,7 +2843,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notifications" aria-label="Notifications${S.status.unread ? `, ${S.status.unread} new` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Home", library:"All videos", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", updates:"What's new"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Home", library:"All videos", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", obs:"OBS Library", updates:"What's new"}[S.view] || "", sub = "", act = "";
   if (S.view === "usage") sub = "Your AI service and key, and what the AI has been used for.";
   if (S.view === "campaigns") sub = "Brands pay you per view.";
   if (S.view === "discover") sub = "Clipped live, 24/7.";
@@ -3344,17 +3358,26 @@ function cpgApSet(key, patch) {
   drawCampView();
   const bar = $("#cpgbar"); if (bar) bar.hidden = false;
 }
+function campaignStyleField(e) {
+  const styles = tplAll(), current = tplOf(e.template);
+  return '<label class="cpg-row"><span>Style</span><select class="cpg-in" data-cpg-style="' + esc(e.key) +
+    '"' + (!styles.length ? ' disabled' : '') + '><option value="">Inherit streamer or account style</option>' +
+    styles.map(t => '<option value="' + esc(t.id) + '"' + (t.id === current?.id ? ' selected' : '') +
+      '>' + esc(t.name) + '</option>').join('') + '</select></label>' +
+    (!styles.length ? '<small class="sub">Styles are unavailable. Reload PeakCut to try again.</small>' : '');
+}
 function cpgPreview(key) {   // the preview follows the changes straight away, before they're saved
   const e = S.mc.list.find(x => x.key === key), box = $(".cpg-prev .cmp-side"); if (!e || !box) return;
   const look = cpgLook(e);
   put(box, campPreview(LIBC, look));
+  const wm = $("[data-wm-controls]"); if (wm) { wm.hidden = look.logo_pos !== "custom"; wm.style.display = wm.hidden ? "none" : ""; }
   $$('.cpg-chip[data-f="logo_size"]').forEach(b => b.disabled = look.logo_pos === "full");
 }
 function campPage(e, u) {
   const saved = e; e = cpgLook(e);
   const k = esc(e.key), r = campRules(LIBC, e), need = campNeeds(saved), left = need.filter(x => !x.done);
   const brand = !e.logo && e.id && Array.isArray(S.cp.rows) ? S.cp.rows.find(x => x.id === e.id) : null;
-  const POS = [["tl", "Top left"], ["tc", "Top"], ["tr", "Top right"], ["bl", "Bottom left"], ["bc", "Bottom"], ["br", "Bottom right"], ["full", "Full screen"]];
+  const POS = [["tl", "Top left"], ["tc", "Top"], ["tr", "Top right"], ["bl", "Bottom left"], ["bc", "Bottom"], ["br", "Bottom right"], ["center", "Center"], ["custom", "Custom"], ["full", "Full screen"]];
   const chip = (act, f, v, label, on) => `<button type="button" class="cpg-chip${on ? " on" : ""}" data-act="${act}" data-key="${k}" ${act === "camprule" ? "data-r" : "data-f"}="${f}" data-v="${esc(v)}">${label}</button>`;
   const num = (f, label, unit, min, max) => `<label class="cpg-num"><span>${label}</span><div><input type="number" min="${min}" max="${max}" value="${r[f]}" data-mcr="${f}" data-key="${k}"><i>${unit}</i></div></label>`;
   const step = (n, title, sub, body, done) => `<section class="cpg-step${done ? " done" : ""}"><span class="cpg-n">${done ? ic("check") : n}</span><div class="cpg-b"><h3>${title}</h3>${sub ? `<p>${sub}</p>` : ""}${body}</div></section>`;
@@ -3363,7 +3386,7 @@ function campPage(e, u) {
       <button data-act="cpgtab" data-k="videos" class="${S.cpgTab === "videos" ? "on" : ""}">${ic("film")}Videos<em>${S.jobs.filter(j => j.campaign === e.key).length}</em></button></nav>`;
   return `<div class="cpg"><div class="cpg-wrap">${nav}<div class="cpg-main">
     <div class="cpg-hd cc${e.color}"><span class="cmp-badge">${e.logo && !isMovie(e.logo) ? `<img src="${campLogoUrl(LIBC, e)}" alt="">` : esc(e.name.trim().slice(0, 1).toUpperCase())}</span>
-      <div class="cpg-ht"><h2>${esc(e.name)}</h2><p>${[e.rate ? `${usd(e.rate)} per 1K views` : "", u.streamers.length ? `Used by ${u.streamers.map(x => esc(x.name)).join(", ")}` : "Not used yet", `${u.clips} clips · ${u.posted} posted`].filter(Boolean).join(" · ")}</p></div>
+      <div class="cpg-ht"><h2>${esc(e.name)}</h2><p>${[e.rate ? payLabel(e) : "", u.streamers.length ? `Used by ${u.streamers.map(x => esc(x.name)).join(", ")}` : "Not used yet", `${u.clips} clips · ${u.posted} posted`].filter(Boolean).join(" · ")}</p></div>
       <div class="cpg-acts">${e.url ? `<a class="btn sm ghost" href="${esc(e.url)}" target="_blank" rel="noopener">Brief ${ic("upright")}</a>` : ""}<button class="btn sm ghost" data-act="campedit" data-key="${k}">Edit details</button><button class="btn sm ghost" data-act="campdrop" data-key="${k}">${ic("trash")}Remove</button></div></div>
     ${e.ready === false ? `<div class="cpg-todo"><div><b>${left.length ? `Finish setting it up: ${left.map(x => x.label.toLowerCase()).join(" and ")}` : "Everything is in. Turn it on to start using it."}</b><span>Until then, no clips are made for it.</span></div>
       <button class="btn primary" data-act="campready" data-key="${k}"${left.length ? " disabled" : ""}>${ic("check")}Turn it on</button></div>` : ""}
@@ -3371,15 +3394,21 @@ function campPage(e, u) {
       <aside class="cpg-prev"><div class="cmp-side">${campPreview(LIBC, cpgLook(e))}</div><p>How its clips look</p></aside>
       <div class="cpg-steps">
         ${step(1, "What the brand wants", "", `<div class="cpg-brief${e.brief ? "" : " none"}">${esc(e.brief || "No brief yet. Press Edit details to paste what the campaign asks for.")}</div>${e.id ? `<p class="cpg-more" data-more="${esc(e.id)}">${campMore(e.id)}</p>` : ""}`, false)}
-        ${step(2, "Logo", "Shown on every clip.", `<div class="cpg-logo"><div class="cpg-lp">${!e.logo ? ic("plus") : isMovie(e.logo) ? `<video src="${campLogoUrl(LIBC, e)}" muted loop autoplay playsinline></video><em class="cpg-vid">Video</em>` : `<img src="${campLogoUrl(LIBC, e)}" alt="">`}</div>
+        ${step(2, "Watermark", e.logo_enabled === false ? "Off for new renders. Your logo file stays saved." : "Show the uploaded campaign logo on new renders.", `<div class="cpg-row"><span>Use watermark</span><div class="cpg-chips" role="group" aria-label="Use watermark">${[["on", "On"], ["off", "Off"]].map(([v, label]) => { const active = (e.logo_enabled !== false) === (v === "on"); return chip("cpgwatermark", "logo_enabled", v, label, active).replace("<button", `<button aria-pressed="${active}"`); }).join("")}</div></div><div class="cpg-logo"><div class="cpg-lp">${!e.logo ? ic("plus") : isMovie(e.logo) ? `<video src="${campLogoUrl(LIBC, e)}" muted loop autoplay playsinline></video><em class="cpg-vid">Video</em>` : `<img src="${campLogoUrl(LIBC, e)}" alt="">`}</div>
             <div class="cpg-lb"><button class="btn sm${e.logo ? "" : " primary"}" data-act="logopick" data-key="${k}">${ic("up")}${e.logo ? "Replace" : "Upload logo"}</button>
               ${e.logo ? `<button class="btn sm ghost" data-act="logoremove" data-key="${k}">Remove</button>` : ""}
               ${brand?.logo ? `<button class="btn sm ghost" data-act="logobrand" data-key="${k}">Use the brand's picture</button>` : ""}</div></div>
-          ${e.logo ? (() => { const L = cpgLook(e); return `<div class="cpg-row"><span>Where</span><div class="cpg-chips">${POS.map(([v, l]) => chip("camplook", "logo_pos", v, l, (L.logo_pos || "tl") === v)).join("")}</div></div>
-            <div class="cpg-row"><span>Size</span><div class="cpg-chips">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([v, l]) => chip("camplook", "logo_size", v, l, (L.logo_size || "m") === v).replace("<button", L.logo_pos === "full" ? "<button disabled" : "<button")).join("")}</div></div>`; })() : ""}`, !!e.logo)}
+          ${e.logo && e.logo_enabled !== false ? (() => { const L = cpgLook(e); return `<div class="cpg-row"><span>Where</span><div class="cpg-chips">${POS.map(([v, l]) => chip("camplook", "logo_pos", v, l, (L.logo_pos || "tl") === v)).join("")}</div></div>
+            <div class="cpg-row" data-wm-controls${L.logo_pos === "custom" ? "" : " hidden"} style="${L.logo_pos === "custom" ? "" : "display:none"}"><span>Position</span><div class="fields">
+              <label class="f">Horizontal (%)<input class="cpg-in" type="number" min="0" max="100" step="1" data-wm="logo_x" data-key="${k}" value="${logoPct(L.logo_x)}"></label>
+              <label class="f">Vertical (%)<input class="cpg-in" type="number" min="0" max="100" step="1" data-wm="logo_y" data-key="${k}" value="${logoPct(L.logo_y,35)}"></label>
+              <small class="sub span">Dashed box: approximate social safe area. Check that the entire logo stays inside and clear of the facecam, heading and captions.</small>
+            </div></div>
+            <div class="cpg-row"><span>Size</span><div class="cpg-chips">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([v, l]) => chip("camplook", "logo_size", v, l, (L.logo_size || "m") === v).replace("<button", L.logo_pos === "full" ? "<button disabled" : "<button")).join("")}</div></div>`; })() : ""}`, e.logo_enabled === false || !!e.logo)}
         ${step(3, "Hashtags", "Added to every post.", `<input class="cpg-in" data-mcf="hashtags" data-key="${k}" value="${esc(e.hashtags.map(t => "#" + t).join(" "))}" placeholder="#brand #ad">`, e.hashtags.length > 0)}
         ${step(4, "Small text", "Optional. A handle or a line under the big text.", `<input class="cpg-in" data-mcf="overlay_text" data-key="${k}" maxlength="60" value="${esc(e.overlay_text)}" placeholder="@brand · link in bio">`, !!e.overlay_text)}
-        ${step(5, "Auto-post", "Optional. Clips made for this campaign post themselves.", cpgAuto(e), !!e.autopost?.on)}
+        ${step(5, "Clip style", "Applies to new clips. An explicit style chosen for a video can override it.", campaignStyleField(e), !!tplOf(e.template))}
+        ${step(6, "Auto-post", "Optional. Clips made for this campaign post themselves.", cpgAuto(e), !!e.autopost?.on)}
         <details class="cpg-adv"><summary>${ic("sliders")}Clip settings<span>${r.min_len}–${r.max_len} s · up to ${r.max_clips} a video</span></summary>
           <div class="cpg-nums">${num("min_len", "Shortest", "s", 5, 120)}${num("max_len", "Longest", "s", 10, 180)}${num("max_clips", "Per video", "clips", 1, 20)}${num("live_per_hour", "Per hour live", "clips", 1, 60)}${num("min_score", "Lowest score", "", 0, 100)}</div>
           <label class="cpg-row cpg-focus"><span>Look for</span><textarea class="cpg-in" data-mcr="focus" data-key="${k}" rows="2" maxlength="300" placeholder="e.g. clutch plays and big reactions">${esc(r.focus)}</textarea></label>
@@ -3419,7 +3448,7 @@ function drawCampView() {
         ${S.mc.list.map(e => { const u = U[e.key] || {streamers: [], videos: 0, clips: 0, posted: 0};
           return `<tr class="cc${e.color}" data-act="cpopen" data-k="${esc(e.key)}" tabindex="0">
             <td data-l="Campaign"><span class="mc-name"><span class="cmp-badge">${e.logo && !isMovie(e.logo) ? `<img src="${campLogoUrl(LIBC, e)}" alt="">` : esc(e.name.trim().slice(0, 1).toUpperCase())}</span><b title="${esc(e.name)}">${esc(e.name)}</b></span></td>
-            <td data-l="Pay" class="nowrap">${e.rate ? `${usd(e.rate)} / 1K` : "–"}</td>
+            <td data-l="Pay" class="nowrap">${e.rate ? payLabel(e) : "–"}</td>
             <td data-l="Used by">${u.streamers.length ? u.streamers.map(x => esc(x.name)).join(", ") : `<span class="faint">Not used yet</span>`}</td>
             <td data-l="Videos" class="num">${u.videos}</td><td data-l="Clips" class="num">${u.clips}</td><td data-l="Posted" class="num">${u.posted}</td>
             <td data-l="Status">${e.ready === false ? `<span class="cmp-need">Needs setup</span>` : `<span class="mc-ok">${ic("check")}Ready</span>`}</td>
@@ -3530,6 +3559,7 @@ document.addEventListener("change", async e => {
 
 const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "ai", styles: "styles", discover: "live", campaigns: "campaigns", schedule: "schedule", updates: "updates"};
 function pathFor(v, tab) {
+  if (v === "obs") return "/obs";
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
   if (v === "campaigns") return "/app/campaigns" + (tab && tab !== "find" ? "/" + encodeURIComponent(tab) : "");
@@ -3538,6 +3568,7 @@ function pathFor(v, tab) {
   return "/app" + (ROUTES[v] ? "/" + ROUTES[v] : "");
 }
 function fromPath(path) {
+  if (path === "/obs") return ["obs"];
   const m = path.match(/^\/app\/creators\/([^/]+)(?:\/(setup|campaign|activity|clips))?\/?$/);
   if (m) return ["c:" + decodeURIComponent(m[1]), m[2] && m[2] !== "activity" ? m[2] : "clips"];
   if (/^\/app\/settings\/templates\/?$/.test(path)) return ["styles"];        // where Styles used to be
@@ -3584,6 +3615,11 @@ function go(v, tab, fromHistory) {
   else if (v === "discover") { view.innerHTML = discoverPage(); discoverWire(); loadDiscover(); }
   else if (v === "campaigns") { view.innerHTML = campaignsPage(); campaignsWire(); loadCampaigns(); loadMyCamps().then(drawCampView); }
   else if (v === "updates") view.innerHTML = updatesPage();
+  else if (v === "obs") {
+    view.innerHTML = '<div id="obs-host"></div>';
+    if (typeof window.mountObsLibrary === "function") window.mountObsLibrary($("#obs-host"));
+    else location.assign("/obs");
+  }
   else if (v === "schedule") { view.innerHTML = `<div id="sched"></div>`; schMarkSeen(); loadSchedule(); }
   else view.innerHTML = `<div id="stream"></div><div id="cbody"></div>`;   // the live player stays put across tabs: no restart, no rebuffer
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
@@ -3613,7 +3649,7 @@ function drawAdd(variant) {
     <div class="att" id="att"><div><div class="att-in" id="attIn"></div></div></div>
     <div class="composer-bar">
       <button type="button" class="chip" data-act="pickfile" title="Upload a video file (or drop it here)">${ic("up")}Upload</button>
-      ${c || !S.mc.list.some(e => e.ready !== false) ? "" : picker("o_camp", "Campaign", [{v: "", label: "No campaign", icon: "money"}, ...S.mc.list.filter(e => e.ready !== false).map(e => ({v: e.key, label: e.name, img: e.logo && !isMovie(e.logo) ? campLogoUrl(LIBC, e) : "", icon: "coins"}))], "")}
+      ${c || !S.mc.list.some(e => e.ready !== false) ? "" : picker("o_camp", "Campaign", [{v: "", label: "No campaign", icon: "money"}, ...S.mc.list.filter(e => e.ready !== false).map(e => ({v: e.key, label: e.name || "Unnamed campaign", img: e.logo && !isMovie(e.logo) ? campLogoUrl(LIBC, e) : "", icon: "money"}))], "")}
       ${c ? "" : picker("o_creator", "File under streamer", [{v:"", label:"No streamer", icon:"user"}, ...S.creators.map(x => ({v:x.id, label:x.name, img:x.profile?.pic && x.profile.channel === x.channel ? avatarUrl(x) : ""}))], "")}
       ${c || !tplAll().length ? "" : tplChip("o_tpl", S.tpl.default)}
       <span class="grow"></span>
@@ -3672,9 +3708,10 @@ function capPrev(k) {
 function picker(id, aria, items, val) {
   if (!items.length) return "";                 // nothing to pick yet (templates still loading)
   const cur = items.find(x => String(x.v) === String(val)) || items[0];
-  const av = x => x.img ? `<img class="av" src="${x.img}" alt="">` : `<span class="av">${x.icon ? ic(x.icon) : esc((x.label || "?").trim().slice(0, 1).toUpperCase())}</span>`;
+  const hasIcon = x => !!(x.icon && I[x.icon]);
+  const av = x => x.img ? `<img class="av" src="${x.img}" alt="">` : `<span class="av">${hasIcon(x) ? ic(x.icon) : esc((x.label || "?").trim().slice(0, 1).toUpperCase())}</span>`;
   return `<div class="pick"><input type="hidden" id="${id}" value="${esc(cur.v)}">
-    <button type="button" class="chip pick-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(aria)}">${cur.prev ? `<span class="tpm">${cur.prev}</span>` : ic(cur.icon || "user")}<span class="pv">${esc(cur.label)}</span>${ic("caret").replace("<svg", '<svg class="car"')}</button>
+    <button type="button" class="chip pick-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(aria)}">${cur.prev ? `<span class="tpm">${cur.prev}</span>` : ic(hasIcon(cur) ? cur.icon : "user")}<span class="pv">${esc(cur.label)}</span>${ic("caret").replace("<svg", '<svg class="car"')}</button>
     <div class="pick-menu${items.some(x => x.prev) ? " tpl-menu" : ""}" role="listbox">${items.map(x => `<button type="button" class="pick-opt" role="option" data-v="${esc(x.v)}" aria-selected="${String(x.v) === String(cur.v)}">${x.prev ? `<span class="av tpm">${x.prev}</span>` : av(x)}<span class="pl">${esc(x.label)}</span>${ic("check").replace("<svg", '<svg class="tick"')}</button>`).join("")}${items.some(x => x.prev) ? `<button type="button" class="pick-new" data-act="gotpls"><span class="av">${ic("sliders")}</span>Edit styles</button>` : ""}${id === "o_creator" ? `${items.length < 2 ? `<p class="pick-empty">No streamers yet. Add one to keep each streamer's clips, settings and accounts together.</p>` : ""}<button type="button" class="pick-new" data-act="newcreator"><span class="av">${ic("plus")}</span>New streamer</button>` : ""}</div></div>`;
 }
 function stepper(id, label, val, min, max, step, unit) {
@@ -3731,7 +3768,9 @@ function slide(el, open) {
 // the add box says so when the style in use zooms in (its clips are fetched sharper, and take a little longer)
 function hqNote() {
   const n = $("#hqnote"), c = creator(); if (!n) return;
-  const t = tplOf($("#o_tpl")?.value || (c && tplOf(c.template) ? c.template : S.tpl.default));
+  const i = $("#o_tpl"), camp = S.mc.list.find(e => e.key === ($("#o_camp")?.value || c?.campaign_use));
+  const t = (i?.dataset.explicit ? tplOf(i.value) : null) || tplOf(camp?.template) ||
+    tplOf(c?.template) || tplOf(S.tpl.default);
   n.hidden = !t?.hq;
 }
 const langItems = () => [{v: "", label: "Inherit default", icon: "chat"}, {v: "auto", label: "Auto (as spoken)", icon: "chat"}, ...Object.entries(S.status.cap_langs || {}).map(([k, l]) => ({v: k, label: l, icon: "chat"}))];
@@ -3739,7 +3778,8 @@ const outLangSelect = (id, field, val, aria) => `<select id="${id}" data-k="${fi
 function jobOptions() {
   const n = id => { const v = $(id)?.value ?? ""; return v === "" ? null : Number(v); };     // a streamer's page has no options here
   const o = {max_clips:n("#o_max"), min_len:n("#o_min"), max_len:n("#o_maxlen")};      // the quality follows the style
-  if ($("#o_tpl")?.value) o.template = $("#o_tpl").value;
+  const style = $("#o_tpl");
+  if (style?.value && style.dataset.explicit === "1") o.template = style.value;
   if ($("#o_camp")?.value) o.campaign = $("#o_camp").value;
   if ($("#o_hook")) { o.hook_text = $("#o_hook").value.trim(); o.description_text = $("#o_desc").value.trim(); }
   const capt = $("#o_captions");          // sent when it is off, or changed by hand: otherwise the style and the streamer decide
@@ -4393,25 +4433,50 @@ const LIBC = {id: "", name: "Your streamer", post_footer: "", campaign_keys: [],
 S.mc ||= {list: [], usage: {}, at: 0};
 const camps = c => c === LIBC || !c ? S.mc.list : (c.campaign_keys || []).map(k => S.mc.list.find(e => e.key === k)).filter(Boolean);
 async function loadMyCamps() {
-  try { const r = await api("/api/my-campaigns"); S.mc = {list: r.campaigns, usage: r.usage || {}, at: Date.now()}; } catch {}
+  try { const r = await api("/api/my-campaigns"); S.mc = {list: Array.isArray(r.campaigns) ? r.campaigns : [], usage: r.usage || {}, at: Date.now()}; } catch {}
 }
 const campOf = j => j?.campaign ? (S.mc?.list || []).find(e => e.key === j.campaign) || null : null;
 const campChip = e => e ? `<span class="cchip cc${e.color}" title="Clipped for ${esc(e.name)}"><i></i>${esc(e.name)}</span>` : "";
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const campaignCurrencies = "USD IDR EUR GBP CAD AUD SGD MYR JPY KRW INR PHP THB VND CNY NZD CHF HKD AED SAR BRL MXN".split(" ");
+const money = (amount, cc = "USD") => new Intl.NumberFormat(cc === "IDR" ? "id-ID" : "en", {
+  style: "currency", currency: cc, currencyDisplay: ["USD", "IDR", "EUR", "GBP"].includes(cc) ? "symbol" : "code",
+  minimumFractionDigits: 0, maximumFractionDigits: 2
+}).format(amount);
+const payLabel = e => money(e.rate, e.currency) + " per " + Number(e.rate_views || 1000).toLocaleString("en-US") + " views";
+const moneyList = amounts => Object.entries(amounts || {}).filter(([, n]) => n !== 0).sort()
+  .map(([cc, n]) => money(n, cc)).join(" · ") || "–";
 const usd = n => "$" + (Number.isInteger(Number(n)) ? Number(n) : Number(n).toFixed(2));
+// Options for the campaign pickers. Only ready campaigns are selectable, but a creator's linked key is kept visible
+// (and as the hidden value) even before the campaign list has loaded or if that campaign is missing/not ready, so a
+// temporary load failure never silently shows another campaign or "undefined".
+function campPickerItems(c, list = S.mc.list) {
+  const all = Array.isArray(list) ? list : [];
+  const items = all.filter(e => e && e.key && e.ready !== false).map(e => ({v: e.key, label: e.name || "Unnamed campaign",
+    img: e.logo && !isMovie(e.logo) ? campLogoUrl(c, e) : "", icon: "money"}));
+  const key = c?.campaign_use || "";
+  if (key && !items.some(x => x.v === key)) {
+    const known = all.find(e => e && e.key === key);
+    const name = known?.name || c?.campaign_name || "Unavailable campaign";
+    items.unshift({v: key, label: name + (known && known.ready === false ? " (needs setup)" : ""),
+      img: known?.logo && !isMovie(known.logo) ? campLogoUrl(c, known) : "", icon: "warn"});
+  }
+  items.push({v: "", label: "No campaign", icon: "x"});
+  return items;
+}
 // Clips page: which campaign new clips are for
 function drawCampBar() {
   const box = $("#campbar"), c = creator(); if (!box) return;
   if (!c) return put(box, "");
-  const list = S.mc.list, cur = list.find(e => e.key === c.campaign_use);
-  const items = [...list.filter(e => e.ready !== false).map(e => ({v: e.key, label: e.name, img: e.logo && !isMovie(e.logo) ? campLogoUrl(c, e) : "", icon: "coins"})), {v: "", label: "No campaign", icon: "x"}];
+  const list = S.mc.list || [], cur = list.find(e => e.key === c.campaign_use && e.ready !== false);
+  const items = campPickerItems(c, list), showPicker = list.length > 0 || !!c.campaign_use;
   const tpl = tplOf(c.template) ? c.template : S.tpl.default;
   const r = campRules(c, cur);
   put(box, `<div class="campbar${cur ? ` cct cc${cur.color}` : ""}"><span class="cb-l"><i></i>New clips${list.length ? " are for" : " use"}</span>
-    ${list.length ? `${picker("camp_use", "Campaign for new clips", items, cur ? cur.key : "")}<span class="cb-l cb-w">with</span>` : ""}
+    ${showPicker ? `${picker("camp_use", "Campaign for new clips", items, c.campaign_use || "")}<span class="cb-l cb-w">with</span>` : ""}
     ${tplAll().length ? tplChip("camp_tpl", tpl) : ""}<span class="cb-l cb-w">in</span>${picker("camp_lang", "Caption language", langItems(), c.cap_lang || "")}
-    <button type="button" class="chip chip-ic cb-opt" data-act="cbopts" aria-expanded="${!!S.cbOpen}" title="Clip settings" aria-label="Clip settings">${ic("sliders")}</button></div>
-    <div class="cb-panel"${S.cbOpen ? "" : " hidden"}><div class="og">
+    <button type="button" class="chip chip-ic cb-opt" data-act="cbopts" aria-controls="clip-settings-panel" aria-expanded="${!!S.cbOpen}" title="Clip settings" aria-label="Clip settings">${ic("sliders")}</button></div>
+    <div class="cb-panel" id="clip-settings-panel"${S.cbOpen ? "" : " hidden"}><div class="og">
       <div class="ob wide"><div class="ot">Clips${cur ? ` · for ${esc(cur.name)}` : ""}</div><div class="nsteps">
         ${stepper("cb_max", "How many", r.max_clips, 1, 20, 1, "")}${stepper("cb_min", "Shortest", r.min_len, 5, 120, 5, "s")}${stepper("cb_maxlen", "Longest", r.max_len, 10, 180, 5, "s")}</div></div>
       <div class="ob wide"><div class="ot cap-head"><span>Output language</span><button type="button" class="chip" data-act="allenglish" title="Captions, heading and post text all in English">All English</button></div>
@@ -4440,7 +4505,7 @@ async function loadCampDetail(id) {
   try { S.cpd[id] = await api("/api/campaigns/" + encodeURIComponent(id)); } catch (e) { S.cpd[id] = {err: e.message}; }
   $$(`[data-more="${id}"]`).forEach(el => put(el, campMore(id)));
 }
-const CAMP_POS = {tl:"Top left", tc:"Top centre", tr:"Top right", bl:"Bottom left", bc:"Bottom centre", br:"Bottom right", full:"Full frame"};
+const CAMP_POS = {tl:"Top left", tc:"Top centre", tr:"Top right", bl:"Bottom left", bc:"Bottom centre", br:"Bottom right", center:"Center", custom:"Custom", full:"Full frame"};
 const LOGO_BOX = {s:[220, 70], m:[320, 100], l:[420, 130]};     // the most room a logo gets on a 1080x1920 clip, as the renderer
 const campLogoUrl = (c, e) => `/api/my-campaigns/${e.key}/logo?v=${S.logoV || 0}`;
 const isMovie = f => /\.(mp4|mov|webm)$/i.test(f || "");
@@ -4452,12 +4517,23 @@ function campGeo(layout) {
   if (layout === "podcast") return {top: 0, h: 1920, hook: 200, cap: 960};   // two speakers: captions on the line between
   return {top: 656, h: 608, hook: 466, cap: 1444};
 }
+const logoPct = (v, fallback = 50) => v == null || !Number.isFinite(Number(v)) ? fallback : Math.min(100, Math.max(0, Math.round(Number(v))));
+function logoFreeStyle(e) {
+  const [bw,bh] = LOGO_BOX[e.logo_size] || LOGO_BOX.m;
+  const x = e.logo_pos === "center" ? 50 : logoPct(e.logo_x), y = e.logo_pos === "center" ? 50 : logoPct(e.logo_y, 35);
+  // Container units preserve the same max pixel-equivalent size in both 9:16 previews.
+  return `left:${x}%;top:${y}%;transform:translate(-${x}%,-${y}%);--wm-w:${bw/10.8}cqw;--wm-h:${bh/10.8}cqw`;
+}
 function campPreview(c, e) {
   const r = campRules(c, e), g = campGeo(r.layout), y = v => (v / 19.2).toFixed(2) + "%", look = CAP_LOOK[r.style] || CAP_LOOK.bounce;
   const words = look.up ? ["WAIT", "FOR", "IT"] : ["Wait", "for", "it"];
   let logo;
-  if (e.logo_pos === "full") logo = `<div class="pv-logo full${e.logo ? "" : " none"}">${e.logo ? (isMovie(e.logo) ? `<video src="${campLogoUrl(c, e)}" muted loop autoplay playsinline></video>` : `<img src="${campLogoUrl(c, e)}" alt="">`) : "Your 1080×1920 frame"}</div>`;
-  else {
+  if (e.logo_enabled === false) logo = "";
+  else if (e.logo_pos === "full") logo = `<div class="pv-logo full${e.logo ? "" : " none"}">${e.logo ? (isMovie(e.logo) ? `<video src="${campLogoUrl(c, e)}" muted loop autoplay playsinline></video>` : `<img src="${campLogoUrl(c, e)}" alt="">`) : "Your 1080×1920 frame"}</div>`;
+  else if (["center", "custom"].includes(e.logo_pos) && e.logo) {
+    const src = campLogoUrl(c, e);
+    logo = `<div class="pv-logo free" style="${logoFreeStyle(e)}">${isMovie(e.logo) ? `<video src="${src}" muted loop autoplay playsinline></video>` : `<img src="${src}" alt="">`}</div>`;
+  } else {
     const [bw, bh] = LOGO_BOX[e.logo_size] || LOGO_BOX.m, p = e.logo_pos || "tl";
     const x = p[1] === "l" ? "left:4.07%" : p[1] === "r" ? "right:4.07%" : `left:${((1080 - bw) / 21.6).toFixed(2)}%`;
     const v = p[0] === "t" ? "top:2.92%" : "bottom:15.63%";
@@ -4465,12 +4541,21 @@ function campPreview(c, e) {
     logo = `<div class="pv-logo${e.logo ? "" : " none"}" style="${x};${v};width:${(bw / 10.8).toFixed(2)}%;height:${(bh / 19.2).toFixed(2)}%;justify-content:${just}">${e.logo ? (isMovie(e.logo) ? `<video src="${campLogoUrl(c, e)}" muted loop autoplay playsinline></video>` : `<img src="${campLogoUrl(c, e)}" alt="">`) : "Logo"}</div>`;
   }
   const tags = e.hashtags.length ? " " + e.hashtags.map(t => `<em>#${esc(t)}</em>`).join(" ") : "";
+  const selected = tplOf(e.template);
+  const guide = e.logo_enabled !== false && e.logo_pos === "custom" ? '<span class="wm-guide" aria-hidden="true"></span>' : "";
+  if (selected) {
+    const L = selected.look, hookY = L.hook.y == null ? tplGeo(L).hook : L.hook.y * 19.2;
+    const note = '<div class="pv-note" style="z-index:3;top:' + y(hookY + 120) + '">' + esc(e.overlay_text) + '</div>';
+    return '<div class="ph9" role="img" aria-label="Preview of a clip for ' + esc(e.name) + '">' +
+      tplPrev(L) + note + guide + logo + '</div><p class="pv-post"><b>' + esc(c.name) +
+      " couldn't believe it</b>" + tags + (c.post_footer ? ' ' + esc(c.post_footer) : '') + '</p>';
+  }
   return `<div class="ph9" role="img" aria-label="Preview of a clip for ${esc(e.name)}">
       <div class="pv-fill"></div><div class="pv-vid" style="top:${y(g.top)};height:${y(g.h)}">${ic("play")}</div>
       <div class="pv-hook" style="top:${y(g.hook)}">Wait for it 😭</div>
       <div class="pv-note" data-pvnote style="top:${y(g.hook + 120)}">${esc(e.overlay_text)}</div>
       <div class="pv-cap" style="top:${y(g.cap)};font-family:${look.font},sans-serif;font-weight:${look.w || 400}">${words[0]} ${words[1]} <span style="color:${look.hl}">${words[2]}</span></div>
-      ${logo}</div>
+      ${e.logo_enabled !== false && e.logo_pos === "custom" ? `<span class="wm-guide" aria-hidden="true"></span>` : ""}${logo}</div>
     <p class="pv-post"><b>${esc(c.name)} couldn't believe it</b>${tags}${c.post_footer ? ` ${esc(c.post_footer)}` : ""}</p>
     `;
 }
@@ -4478,7 +4563,7 @@ function campPreview(c, e) {
 function campNeeds(e) {
   const b = (e.brief || "").toLowerCase();
   return [
-    {k: "logo", label: "Logo", need: /logo|watermark|brand mark/.test(b), done: !!e.logo, hint: "Upload the brand's logo. It goes on every clip."},
+    {k: "logo", label: "Logo", need: e.logo_enabled !== false && /logo|watermark|brand mark/.test(b), done: e.logo_enabled !== false && !!e.logo, hint: "Upload the brand's logo. It goes on every clip."},
     {k: "tags", label: "Hashtags", need: /#|hashtag|tag/.test(b) || true, done: e.hashtags.length > 0, hint: "Add the hashtags the brief asks for."},
     {k: "text", label: "Small text", need: /@|link in bio|mention|text on/.test(b), done: !!e.overlay_text, hint: "A handle or line shown under the big text."},
   ].filter(x => x.need || x.done);
@@ -4498,7 +4583,7 @@ function campRow(c, e, open) {
   const posBtn = p => `<button type="button" class="p-${p}${(e.logo_pos || "tl") === p ? " on" : ""}" data-act="camplook" data-key="${k}" data-f="logo_pos" data-v="${p}" title="${CAMP_POS[p]}" aria-label="Logo ${CAMP_POS[p].toLowerCase()}" aria-pressed="${(e.logo_pos || "tl") === p}">${p === "full" ? "FULL" : ""}</button>`;
   return `<details class="cmp-row cct cc${e.color}" data-key="${k}"${open ? " open" : ""}>
     <summary><span class="cmp-badge">${badge}</span><span class="cmp-id"><b title="${esc(e.name)}">${esc(e.name)}</b>
-      <span>${e.rate ? `${usd(e.rate)} per 1K views` : e.id ? "Content Rewards" : "Added by hand"} · ${r.min_len}–${r.max_len} s clips</span></span>
+      <span>${e.rate ? payLabel(e) : e.id ? "Content Rewards" : "Added by hand"} · ${r.min_len}–${r.max_len} s clips</span></span>
       ${(() => { const t = campStats(c, e); return t.made ? `<span class="cmp-cnt">${t.made} clips · ${t.posted} posted</span>` : ""; })()}${e.ready === false ? `<span class="cmp-need">Needs setup</span>` : use ? `<span class="cmp-use"><i></i>In use</span>` : ""}<span class="cmp-caret">${ic("caret")}</span></summary>
     <div class="cmp-open">${e.ready === false ? campSetup(c, e) : ""}<div class="cmp-prog">${(() => { const t = campStats(c, e); return `<span><b>${t.made}</b>clips made</span><span><b>${t.planned}</b>planned</span><span><b>${t.posted}</b>posted</span>
         <span class="grow"></span>${t.made ? `<button class="btn sm" data-act="go" data-v="schedule">${ic("cal")}Plan posts</button>` : ""}${e.url ? `<a class="btn sm" href="${esc(e.url)}" target="_blank" rel="noopener">Submit links ${ic("upright")}</a>` : ""}`; })()}</div><div class="cmp-grid">
@@ -4513,7 +4598,7 @@ function campRow(c, e, open) {
               <div><span class="cmp-k">Logo</span><div class="row"><button class="btn sm" data-act="logopick" data-key="${k}">${ic("up")}${e.logo ? "Replace" : "Upload"}</button>
                 ${e.logo ? `<button class="btn sm ghost" data-act="logoremove" data-key="${k}">Remove</button>` : ""}
                 ${brand?.logo ? `<button class="btn sm ghost" data-act="logobrand" data-key="${k}"><img src="${esc(brand.logo)}" alt="">Use ${esc(brand.brand || "the brand")}'s picture</button>` : ""}</div></div></div>
-            <div><span class="cmp-k">Where</span><div class="posbox" role="group" aria-label="Where the logo goes">${["tl", "tc", "tr", "full", "bl", "bc", "br"].map(posBtn).join("")}</div></div>
+            <div><span class="cmp-k">Where</span><div class="posbox" role="group" aria-label="Where the logo goes">${["tl", "tc", "tr", "full", "bl", "bc", "br", "center"].map(posBtn).join("")}</div><button type="button" class="btn sm ghost" data-act="cpopen" data-k="${k}">Custom position in campaign setup</button></div>
             <div class="cmp-lookf">
               <div><span class="cmp-k">Logo size</span><div class="segs" role="group" aria-label="Logo size">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([v, l]) =>
                 `<button type="button" class="${(e.logo_size || "m") === v ? "on" : ""}" data-act="camplook" data-key="${k}" data-f="logo_size" data-v="${v}" aria-pressed="${(e.logo_size || "m") === v}"${e.logo_pos === "full" ? " disabled" : ""}>${l}</button>`).join("")}</div></div>
@@ -4639,7 +4724,7 @@ function drawCampaignTab(c, box) {
   const row = e => `<div class="mcp cc${e.color}${use === e.key ? " on" : ""}${e.ready === false ? " off" : ""}">
       <label><input type="radio" name="cuse" value="${esc(e.key)}"${use === e.key ? " checked" : ""}${e.ready === false ? " disabled" : ""}>
         <span class="cmp-badge">${e.logo && !isMovie(e.logo) ? `<img src="${campLogoUrl(LIBC, e)}" alt="">` : esc(e.name.trim().slice(0, 1).toUpperCase())}</span>
-        <span class="mcp-t"><b>${esc(e.name)}</b><small>${e.ready === false ? "Needs setup before it can be used" : `${e.rate ? `${usd(e.rate)} per 1K views · ` : ""}${e.hashtags.length} hashtags${e.logo ? " · logo" : ""}`}</small></span></label>
+        <span class="mcp-t"><b>${esc(e.name)}</b><small>${e.ready === false ? "Needs setup before it can be used" : `${e.rate ? `${payLabel(e)} · ` : ""}${e.hashtags.length} hashtags${e.logo ? " · logo" : ""}`}</small></span></label>
       <button class="btn sm ${e.ready === false ? "primary" : "ghost"}" data-act="cpopen" data-k="${esc(e.key)}">${e.ready === false ? "Set up" : `${ic("cog")}Settings`}</button></div>`;
   box.innerHTML = `<div class="card mcp-card"><h2>Campaign for ${esc(c.name)}</h2><p class="help">New clips of ${esc(c.name)} get the campaign's logo, small text and hashtags.</p>
     <div class="mcp-list"><div class="mcp${use ? "" : " on"}"><label><input type="radio" name="cuse" value=""${use ? "" : " checked"}><span class="cmp-badge none">${ic("x")}</span><span class="mcp-t"><b>No campaign</b><small>Plain clips</small></span></label></div>
@@ -4669,13 +4754,15 @@ function campDlg(e) {       // set a campaign up by hand, or change one
     d.innerHTML = `<form method="dialog" class="dlg camp"><h2>${e ? "Edit campaign" : "Add a campaign by hand"}</h2>
       <p class="help">${e ? "Paste anything the campaign asks for into the brief. Hashtags in it are added to this campaign's posts." : "For a Clipster campaign or your own brand deal. Paste its brief; the hashtags in it go onto this campaign's posts."}</p>
       <label class="f">Campaign name<input id="cd_name" maxlength="120" required value="${esc(e?.name || "")}" placeholder="FaZe Flank Invitational"></label>
-      <div class="fields"><label class="f">Pay per 1,000 views ($)<input id="cd_rate" type="number" step="0.01" min="0" max="1000" value="${e?.rate || ""}" placeholder="0"></label>
+      <div class="fields"><label class="f">Pay amount<input id="cd_rate" type="number" step="0.01" min="0" max="1000000000" value="${e?.rate || ""}" placeholder="0"></label>
+      <label class="f">Currency<select id="cd_currency">${opts(Object.fromEntries(campaignCurrencies.map(cc => [cc, cc === "IDR" ? "IDR (Rupiah)" : cc])), e?.currency || "USD")}</select></label>
+      <label class="f">Pay per how many views?<input id="cd_rate_views" type="number" step="1" min="1" max="1000000000" required value="${e?.rate_views || 1000}"></label>
         <label class="f">Campaign link<input id="cd_url" type="url" maxlength="300" value="${esc(e?.url || "")}" placeholder="https://…"></label></div>
       <label class="f">Brief<textarea id="cd_brief" rows="8" maxlength="4000" placeholder="What to clip, the hashtags, who to tag, the rules.">${esc(e?.brief || "")}</textarea></label>
       <div class="dlg-foot"><button class="btn" value="no" formnovalidate>Cancel</button><button class="btn primary" value="yes">${e ? "Save" : "Add campaign"}</button></div></form>`;
     d.onclose = () => {
       if (d.open) return;
-      const f = d.returnValue === "yes" ? {name: $("#cd_name").value, rate: $("#cd_rate").value || 0, url: $("#cd_url").value, brief: $("#cd_brief").value} : null;
+      const f = d.returnValue === "yes" ? {name: $("#cd_name").value, rate: $("#cd_rate").value || 0, currency: $("#cd_currency").value, rate_views: $("#cd_rate_views").value, url: $("#cd_url").value, brief: $("#cd_brief").value} : null;
       d.innerHTML = ""; res(f);
     };
     d.returnValue = "no"; d.showModal();
@@ -4764,6 +4851,8 @@ function nextSteps(o) {
 function drawOverview() {
   const o = S.overview, box = $("#ov"); if (!o || !box) return;
   const sum = k => o.creators.reduce((a, r) => a + r[k], 0);
+  const estimated = {};
+  for (const row of o.creators) for (const [cc, n] of Object.entries(row.earnings_by_currency || {})) estimated[cc] = (estimated[cc] || 0) + n;
   const d14 = k => (o.daily || []).reduce((a, d) => a + d[k], 0);
   const state = r => r.state === "recording" ? `<span class="pill live"><span class="dot"></span>Recording</span>` : r.state === "waiting" ? `<span class="pill warn">Waiting for live</span>` : `<span class="pill">Idle</span>`;
   const pst = p => p.status === "posted" ? `<span class="pill ok">Posted</span>` : p.status === "failed" ? `<span class="pill bad">Failed</span>` : p.status === "posting" ? `<span class="pill warn">Posting now</span>` : `<span class="pill warn">${clock(p.due_at)}</span>`;
@@ -4776,7 +4865,7 @@ function drawOverview() {
     <div class="home-grid">
       <div class="card"><div class="card-head"><div><h2>Activity</h2><p class="sub">Last 14 days</p></div>
           <div class="kpis"><div class="kpi"><b>${d14("clips")}</b><span>Clips made</span></div><div class="kpi"><b>${d14("posted")}</b><span>Posted</span></div>
-            <div class="kpi"><b>${sum("views").toLocaleString()}</b><span>Views</span></div><div class="kpi"><b>$${sum("earnings").toFixed(2)}</b><span>Est. earnings</span></div></div></div>
+            <div class="kpi"><b>${sum("views").toLocaleString()}</b><span>Views</span></div><div class="kpi"><b>${moneyList(estimated)}</b><span>Est. earnings</span></div></div></div>
         <div class="legend"><span><i style="background:var(--brand)"></i>Clips made</span><span><i style="background:var(--brand-ink)"></i>Posted</span></div>
         ${barChart(o.daily || [])}</div>
       ${aiCard()}
@@ -4784,8 +4873,8 @@ function drawOverview() {
     ${steps.length ? `<div class="card"><div class="card-head"><div><h2>Next steps</h2></div></div>
       <div class="steps across">${steps.map((x, i) => `<button class="step" data-act="step" data-to="${esc(x[2])}"><span class="n">${i + 1}</span><span><b>${esc(x[0])}</b><span class="d">${esc(x[1])}</span></span>${ic("arrowr")}</button>`).join("")}</div></div>` : ""}
     <div class="card"><div class="card-head"><div><h2>Streamers</h2></div></div>
-      ${o.creators.length ? `<div class="scroll"><table><tr><th>Streamer</th><th>Status</th><th>Auto-post</th><th class="num">Clips today</th><th class="num">Posted today</th><th class="num">Waiting</th><th class="num">Failed</th><th class="num">Views</th><th class="num">Est. $</th></tr>
-      ${o.creators.map(r => `<tr><td><a class="lnk" href="#" data-act="go" data-v="c:${esc(r.id)}">${esc(r.name)}</a></td><td>${state(r)}</td><td>${r.autopost ? `<span class="pill ok">On</span>` : `<span class="pill">Off</span>`}</td><td class="num">${r.clips_today} <span class="sub">/ ${r.clips_total}</span></td><td class="num">${r.posted_today} <span class="sub">/ ${r.posted_total}</span></td><td class="num">${r.queued}</td><td class="num">${r.failed}</td><td class="num">${r.views.toLocaleString()}</td><td class="num">${r.earnings.toFixed(2)}</td></tr>`).join("")}</table></div>`
+      ${o.creators.length ? `<div class="scroll"><table><tr><th>Streamer</th><th>Status</th><th>Auto-post</th><th class="num">Clips today</th><th class="num">Posted today</th><th class="num">Waiting</th><th class="num">Failed</th><th class="num">Views</th><th class="num">Est. earnings</th></tr>
+      ${o.creators.map(r => `<tr><td><a class="lnk" href="#" data-act="go" data-v="c:${esc(r.id)}">${esc(r.name)}</a></td><td>${state(r)}</td><td>${r.autopost ? `<span class="pill ok">On</span>` : `<span class="pill">Off</span>`}</td><td class="num">${r.clips_today} <span class="sub">/ ${r.clips_total}</span></td><td class="num">${r.posted_today} <span class="sub">/ ${r.posted_total}</span></td><td class="num">${r.queued}</td><td class="num">${r.failed}</td><td class="num">${r.views.toLocaleString()}</td><td class="num">${moneyList(r.earnings_by_currency)}</td></tr>`).join("")}</table></div>`
       : `<div class="empty"><img src="/brand/favicon.svg" alt=""><b>No streamers yet</b>Add one to give each streamer their own workspace.</div>`}</div>
     <div class="card"${postSoon() ? " hidden" : ""}><div class="card-head"><div><h2>Post queue</h2><p class="sub">${o.paused ? "Paused. Recording and clipping carry on; nothing is posted." : "Queued clips go out at their scheduled time."}</p></div>
         <button class="btn ${o.paused ? "primary" : ""}" data-act="pause">${ic(o.paused ? "play" : "pause")}${o.paused ? "Resume posting" : "Pause all posting"}</button></div>
@@ -5080,6 +5169,11 @@ document.addEventListener("change", e => {
   if (e.target.dataset?.apacc && e.target.dataset?.key) {
     const box = e.target.closest(".cpg-ap"), ids = $$("[data-apacc]", box).filter(i => i.checked).map(i => i.dataset.apacc);
     return cpgApSet(e.target.dataset.key, {accounts: ids});
+  }
+  if (e.target.dataset?.wm) {
+    const t = e.target, k = t.dataset.wm;
+    if (t.value === "") { const item = S.mc.list.find(x => x.key === t.dataset.key); t.value = logoPct((item ? cpgLook(item) : {})[k], k === "logo_y" ? 35 : 50); return; }
+    const v = logoPct(t.value); t.value = v; cpgDraft(t.dataset.key, {[k]: v}); return;
   }
   if (e.target.dataset?.mcf || e.target.dataset?.mcr) {
     const t = e.target, k = t.dataset.key, body = t.dataset.mcf ? {[t.dataset.mcf]: t.value} : {rules: {[t.dataset.mcr]: t.value}};
@@ -5538,9 +5632,10 @@ function tplRefresh() {           // every preview open now plays the new video
   if ($("#tpldlg")?.open && S.tpdArgs) tplPickDlg(...S.tpdArgs);
 }
 function tplChoose(id, v) {
-  const i = $("#" + id); if (!i || i.value === v) return;
+  const i = $("#" + id); if (!i || (i.value === v && id !== "o_tpl")) return;
   const wrap = i.closest(".tpc"), made = !!wrap.querySelector("[data-made]"), k = i.dataset.k;
   wrap.outerHTML = tplChip(id, v, {k, made});
+  if (id === "o_tpl") $("#" + id).dataset.explicit = "1";
   for (const ev of ["input", "change"]) $("#" + id).dispatchEvent(new Event(ev, {bubbles: true}));
 }
 function tplCard(t) {
@@ -5900,7 +5995,6 @@ async function tplAct(a, d) {
     drawTplTab(); return toast(`${t.name} deleted.`, "ok");
   }
   if (a === "tplpick") return tplPickDlg(d.for, !!d.made);
-  if (a === "cbopts") { S.cbOpen = !S.cbOpen; b.setAttribute("aria-expanded", String(S.cbOpen)); return slide($("#campbar .cb-panel"), S.cbOpen); }
   if (a === "cbsave") {            // the streamer's clip settings: on its campaign when one is in use, else on the streamer
     const c = creator(), cur = (S.mc.list || []).find(e => e.key === c?.campaign_use); if (!c) return;
     const num = id => Number($("#" + id).value), rules = {max_clips: num("cb_max"), min_len: num("cb_min"), max_len: num("cb_maxlen")};
@@ -6197,6 +6291,7 @@ function cdPaint() {
   if (e?.logo && cr) {
     const src = campLogoUrl(cr, e), media = isMovie(e.logo) ? `<video src="${src}" muted loop autoplay playsinline></video>` : `<img src="${src}" alt="">`;
     if (e.logo_pos === "full") logo = `<div class="pv-logo full">${media}</div>`;
+    else if (["center", "custom"].includes(e.logo_pos)) logo = `<div class="pv-logo free" style="${logoFreeStyle(e)}">${media}</div>`;
     else { const [bw, bh] = LOGO_BOX[e.logo_size] || LOGO_BOX.m, p = e.logo_pos || "tl";
       logo = `<div class="pv-logo" style="${p[1] === "l" ? "left:4.07%" : p[1] === "r" ? "right:4.07%" : `left:${((1080 - bw) / 21.6).toFixed(2)}%`};${p[0] === "t" ? "top:2.92%" : "bottom:15.63%"};width:${(bw / 10.8).toFixed(2)}%;height:${(bh / 19.2).toFixed(2)}%;justify-content:${p[1] === "l" ? "flex-start" : p[1] === "r" ? "flex-end" : "center"}">${media}</div>`; }
   }
@@ -6351,6 +6446,13 @@ document.addEventListener("change", async e => {
     if (toggle && !toggle.dataset.overridden) { toggle.checked = c?.captions !== false; syncCaptionStyle(toggle); }
     const hk = $("#o_hook"); if (hk && !hk.dataset.typed) hk.value = c?.hook_text || "";      // the creator's own text, unless one was typed here
     const ds = $("#o_desc"); if (ds && !ds.dataset.typed) ds.value = c?.description_text || "";
+    return;
+  }
+  if (t.dataset.cpgStyle) { cpgDraft(t.dataset.cpgStyle, {template: t.value}); return; }
+  if (t.id === "o_camp") {
+    const i = $("#o_tpl"), tpl = S.mc.list.find(x => x.key === t.value)?.template;
+    if (i && !i.dataset.explicit) i.closest(".tpc").outerHTML = tplChip("o_tpl", tpl || S.tpl.default);
+    hqNote();
     return;
   }
   if (t.id === "o_hook" || t.id === "o_desc") t.dataset.typed = "1";
@@ -6647,6 +6749,7 @@ document.addEventListener("click", async e => {
       cpgDraft(d.key, a === "camprule" ? {rules: {[d.r]: d.v}} : {[d.f]: d.v});
       b.parentElement.querySelectorAll(".cpg-chip").forEach(x => x.classList.toggle("on", x === b)); return;
     }
+    if (a === "cpgwatermark") { cpgDraft(d.key, {logo_enabled: d.v === "on"}); drawCampView(); return; }
     if (a === "cpgtab") { S.cpgTab = d.k; return drawCampView(); }
     if (a === "cpgap") return cpgApSet(d.key, {[d.f]: Number(d.v)});
     if (a === "cpgsave") {
@@ -6755,7 +6858,14 @@ document.addEventListener("click", async e => {
     }
     if (a === "tour") return startTour();
     if (a === "whatsnew") return go("updates");
-    if (a.startsWith("tpl") || a === "gotpls" || a === "cbopts" || a === "cbsave") return tplAct(a, d);
+    if (a === "cbopts") {
+      const panel = $("#campbar .cb-panel"); if (!panel) return;
+      S.cbOpen = panel.hidden;
+      b.setAttribute("aria-expanded", String(S.cbOpen));
+      panel.hidden = !S.cbOpen;
+      return;
+    }
+    if (a.startsWith("tpl") || a === "gotpls" || a === "cbsave") return tplAct(a, d);
     if (a === "cdremake") { const v = $("#cd_tpl")?.value; if (!v) return;
       await send(`/api/jobs/${D.jid}/clips/${D.cid}/render`, {template: v}); toast("Making it again in this style. Posts wait for the new version.", "ok"); await tick(); return drawClipDlg(true); }
     if (a === "settab") { e.preventDefault(); if (S.tplEdit?.dirty && !await ask("Leave without saving?", "Your changes to this style are lost.", "Leave", true)) return;
@@ -6979,9 +7089,9 @@ $("#main").addEventListener("scroll", () => $(".topbar").classList.toggle("stuck
   }
   if (q.get("verified")) { history.replaceState(null, "", location.pathname); setTimeout(() => toast("Email confirmed. You're ready to clip.", "ok"), 300); }
   if (q.get("verify_error")) { history.replaceState(null, "", location.pathname); setTimeout(() => toast(q.get("verify_error"), "bad"), 300); }
-  if (location.pathname.startsWith("/app/")) { const [v, tab] = fromPath(location.pathname); S.view = v; S.ctab = tab; }  // the address decides, before anything loads
+  if (location.pathname === "/obs" || location.pathname.startsWith("/app/")) { const [v, tab] = fromPath(location.pathname); S.view = v; S.ctab = tab; }  // the address decides, before anything loads
   await tick();
-  { const [v, tab] = location.pathname.startsWith("/app/") ? fromPath(location.pathname) : ["overview", "clips"]; go(v, tab, true); remember(S.view, S.ctab, "replace"); }
+  { const [v, tab] = (location.pathname === "/obs" || location.pathname.startsWith("/app/")) ? fromPath(location.pathname) : ["overview", "clips"]; go(v, tab, true); remember(S.view, S.ctab, "replace"); }
   try {  // a link pasted on the home page before signing up
     const link = sessionStorage.getItem("peakcut_link");
     if (link) { sessionStorage.removeItem("peakcut_link"); go("overview"); $("#url").value = link; onLink($("#url")); $("#url").focus(); toast("Your link is ready. Press Make clips.", "ok"); }

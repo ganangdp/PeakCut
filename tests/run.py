@@ -81,6 +81,7 @@ def main() -> int:
                 ("speech models for other languages, verified downloads and the second machine", ["tests/test_speech.py"]),
                 ("post text: write again with AI, edit, post without re-making", ["tests/test_post_text.py"]),
                 ("live recording stops and empty stream URLs", ["tests/test_live.py"]),
+                ("isolated YouTube session", ["tests/test_youtube_auth.py"]),
                 ("deleting keeps what was not asked for; a stopped stream is skipped", ["tests/test_keep_on_delete.py"]),
                 ("content schedule: by day, moved, posted now, owner only", ["tests/test_schedule.py"]),
                 ("a campaign posts its clips by itself: score, gap, daily limit", ["tests/test_campaign_autopost.py"]),
@@ -111,6 +112,9 @@ def main() -> int:
                 ("campaign logo, tags and sentence titles", ["tests/test_campaign.py"]),
                 ("campaigns to earn from, read from Content Rewards", ["tests/test_campaigns.py"]),
                 ("each campaign's own result rules", ["tests/test_campaign_rules.py"]),
+                ("campaign picker stays usable with ready, missing or unavailable entries", ["tests/test_campaign_picker.py"]),
+                ("campaign payout currency and view units", ["tests/test_campaign_pay.py"]),
+                ("custom campaign watermark position and foreground layer", ["tests/test_campaign_watermark.py"]),
                 ("YouTube keeps working when it refuses this server", ["tests/test_youtube_routes.py"]),
                 ("cancelling a video while it is being made", ["tests/test_cancel.py"]),
                 ("the speech machine starts fresh when its memory fills", ["tests/test_asr_worker.py"]),
@@ -122,7 +126,11 @@ def main() -> int:
                 ("models on this machine that think first; downloads retry a locked file", ["tests/test_local_models.py"]),
                 ("clip timestamps stay in order before ffmpeg runs", ["tests/test_clip_timestamps.py"]),
                 ("one clip out of a long HLS video (Twitch)", ["tests/test_hls_section.py"]),
-                ("a clip starts where it was cut, not on a repeated frame", ["tests/test_clip_start.py"])]
+                ("a clip starts where it was cut, not on a repeated frame", ["tests/test_clip_start.py"]),
+                ("OBS Library: closed gate, safe paths, one-at-a-time processing, Shorts, mocked uploads", ["tests/test_obs.py"]),
+                ("per-campaign clip styles", ["-m", "tests.test_campaign_style"]),
+                ("OBS Library through its real admin routes", ["tests/test_obs_routes.py"]),
+                ("OBS Library YouTube adapter: mocked HTTP shapes, chunk streaming, slot scan, scheduling", ["tests/test_obs_youtube.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

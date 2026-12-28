@@ -82,6 +82,8 @@ def _when(at) -> float:
 
 
 def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, cap=None) -> list:
+    if job.get("obs"):
+        raise ValueError("Use the OBS Library private upload flow for this clip; the regular publisher is disabled for OBS.")
     c = creators.get(job["creator"]) or creators.DEFAULTS
     gap_min = c["post_gap_min"] if gap_min is None else gap_min    # a campaign's auto-post brings its own spacing
     cap = c["daily_cap"] if cap is None else cap
@@ -126,6 +128,8 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
 def on_clip_ready(job, clip):
     """Called once when a clip first finishes rendering. A clip made for a campaign with auto-post on goes by the
     campaign's settings (from a video, an upload or a recording alike); otherwise by its streamer's auto-post."""
+    if job.get("obs"):
+        return                              # OBS uses its own explicitly confirmed private publisher only
     check = clip.get("lang_check") or {}
     if check.get("ok") is False:
         # The person picked a language and the text did not come back in it. Nothing is posted quietly in the wrong
@@ -432,6 +436,17 @@ def post_now(pid):
     _mirror(p)
 
 
+def upload_in_progress() -> bool:
+    """True while a clip is actually uploading: heavy work (OBS processing) waits for it."""
+    return any(p.get("status") == "posting" for p in _posts)
+
+
+def scheduled_youtube_times() -> set:
+    """Every YouTube slot already promised by PeakCut's own queue, as whole Unix seconds."""
+    return {int(p["due_at"]) for p in _posts
+            if p.get("platform") == "youtube" and p.get("status") in OPEN and p.get("due_at")}
+
+
 def waiting() -> int:
     """How many of the signed-in user's posts are still to go out: the count beside Schedule in the sidebar."""
     return sum(1 for p in _mine() if p["status"] in OPEN)
@@ -480,11 +495,23 @@ def overview() -> dict:
     _posts = _mine()  # everything below is about the signed-in user only
     rows = []
     all_cs, all_js = creators.all_creators(), jobs.list_jobs()
+    campaign_pay = {e["key"]: e for e in creators.lib_all()}
+    job_campaigns = {j["id"]: j.get("campaign") for j in all_js}
     for c in all_cs:
         js = [j for j in all_js if j["creator"] == c["id"]]
         clips = [k for j in js for k in j["clips"] if k.get("status") == "done"]
         ps = [p for p in _posts if p["creator"] == c["id"]]
         views = sum(p["views"] or 0 for p in ps)
+        amounts = {}
+        for p in ps:
+            key = job_campaigns.get(p["job"])
+            pay = campaign_pay.get(key) if key else None
+            if pay and pay["rate"]:
+                cc = pay["currency"]
+                amounts[cc] = amounts.get(cc, 0) + (p["views"] or 0) * pay["rate"] / pay["rate_views"]
+            elif not key and not c.get("campaign_use") and c["rate_per_1k"]:
+                amounts["USD"] = amounts.get("USD", 0) + (p["views"] or 0) * c["rate_per_1k"] / 1000
+        amounts = {cc: round(n, 2) for cc, n in amounts.items()}
         rows.append({
             "id": c["id"], "name": c["name"],
             "state": "recording" if live.active_for(c["id"]) else "waiting" if c["auto_watch"] and c["channel"] else "idle",
@@ -493,7 +520,7 @@ def overview() -> dict:
             "posted_today": sum(1 for p in ps if p["status"] == "posted" and _day(p["posted_at"]) == today),
             "posted_total": sum(1 for p in ps if p["status"] == "posted"),
             "queued": sum(1 for p in ps if p["status"] in OPEN), "failed": sum(1 for p in ps if p["status"] == "failed"),
-            "views": views, "earnings": round(views / 1000 * c["rate_per_1k"], 2)})
+            "views": views, "earnings": amounts.get("USD", 0), "earnings_by_currency": amounts})
     names = {c["id"]: c["name"] for c in all_cs}
     queue = sorted((p for p in _posts if p["status"] in OPEN), key=lambda p: p["due_at"])
     done = sorted((p for p in _posts if p["status"] in ("posted", "failed")), key=lambda p: -(p.get("posted_at") or p["due_at"]))[:15]

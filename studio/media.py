@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import config
+from . import config, safe, youtube_auth
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -42,6 +42,14 @@ def _yt(url, work):
     global _yt_refused_until, _ROUTE_LAST
     if not is_youtube(url):
         return work({})
+    if youtube_auth.eligible(url):
+        with youtube_auth.options(url) as opts:
+            try:
+                return work(opts)
+            except Exception as e:
+                if safe.youtube_access_problem(e):
+                    raise YouTubeAccessRestricted(YT_ACCESS) from None
+                raise RuntimeError(youtube_auth.ERROR) from None
     check_youtube(url)
     now = time.time()
     tried = 0
@@ -53,11 +61,19 @@ def _yt(url, work):
             try:
                 got = work(extra)
             except Exception as e:  # noqa: BLE001 - one refused download is often a hiccup: once more, on fresh links
+                if safe.youtube_access_problem(e):
+                    raise YouTubeAccessRestricted(YT_ACCESS) from None
                 if not _DATA_REFUSED.search(str(e)) or _BOT_CHECK.search(str(e)):
                     raise
                 time.sleep(3)
                 got = work(extra)
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, YouTubeAccessRestricted):
+                raise
+            if safe.youtube_access_problem(e):
+                # An age/sign-in gate is not a bot cooldown: every route asks the same question, so don't retry,
+                # don't pause YouTube for other videos, and don't leak yt-dlp's cookie instructions.
+                raise YouTubeAccessRestricted(YT_ACCESS) from None
             if _BOT_CHECK.search(str(e)) or _DATA_REFUSED.search(str(e)) or (extra.get("proxy") and _PROXY_DOWN.search(str(e))):
                 _ROUTE_REFUSED[name] = time.time() + YT_PAUSE
                 continue
@@ -70,9 +86,8 @@ def _yt(url, work):
 
 
 _PROXY_DOWN = re.compile(r"Unable to connect to proxy|ProxyError|Tunnel connection failed|Connection refused", re.I)
-YT_BLOCKED = ("YouTube isn't letting PeakCut download videos right now. Upload the video file instead, or use a "
-              "Twitch or Kick link. "
-              "YouTube links will be tried again in a few minutes.")
+YT_BLOCKED = safe.YOUTUBE_BOT
+YT_ACCESS = safe.YOUTUBE_ACCESS
 _BOT_CHECK = re.compile(r"not a bot|confirm you.?re not|sign in to confirm(?! your age)", re.I)
 # YouTube can also hand over the page and then refuse the video itself ("unable to download video data:
 # HTTP Error 403: Forbidden"): that is a refusal too, so the next way is tried
@@ -80,6 +95,12 @@ _DATA_REFUSED = re.compile(r"HTTP Error 403|403: Forbidden|ffmpeg exited with co
 
 
 class YouTubeBlocked(RuntimeError):
+    pass
+
+
+class YouTubeAccessRestricted(ValueError):
+    """The video needs a signed-in viewer (age/access gate); not a temporary address-wide bot cooldown.
+    Subclasses ValueError so the link preview endpoint reports the message instead of a generic lookup failure."""
     pass
 
 
@@ -101,6 +122,8 @@ def check_youtube(url: str):
 
 def note_refusal(url: str, err) -> bool:
     """Is this error YouTube refusing the server? (The routes in _yt are already tried by then.)"""
+    if safe.youtube_access_problem(str(err)):
+        return False
     return bool(is_youtube(url) and (_BOT_CHECK.search(str(err)) or _DATA_REFUSED.search(str(err))))
 
 
@@ -473,7 +496,7 @@ def download_section(url: str, out_dir: Path, stem: str, start: float, end: floa
     # An HLS video, as Twitch VODs are: fetch only the pieces this clip needs. Asking ffmpeg to seek into the
     # whole playlist is what used to come back as a file with no streams in it ("This file has no video track").
     try:
-        m3u8, headers = _hls_playlist(url, height)
+        m3u8, headers = ("", {}) if youtube_auth.eligible(url) else _hls_playlist(url, height)
     except Exception:  # noqa: BLE001 - not HLS, or the service would not say: the usual way may still work
         m3u8, headers = "", {}
     if m3u8:

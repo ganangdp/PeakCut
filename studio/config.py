@@ -168,6 +168,30 @@ for d in (USERS_DIR, MODELS_DIR, TMP_DIR, FONTS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 
+# ---------------------------------------------------------------- OBS Library (see docs/obs-library.md)
+# Off unless asked for, and even then only on a server with accounts and an admin. The raw recording folder is a
+# fixed server setting, never a path from a browser. Development and tests use synthetic fixtures, not real footage.
+OBS_LIBRARY = env("PEAKCUT_OBS_LIBRARY", "0") == "1"
+OBS_ROOT = env("PEAKCUT_OBS_ROOT", "").strip()          # e.g. /obs-in, mounted read-only by an opt-in Compose override
+OBS_OUT = env("PEAKCUT_OBS_OUT", "").strip()            # app data by default; /obs-out in the Compose override
+# The only user accounts that may see or use the library. Empty means closed (no shared-admin preview).
+OBS_OWNER_IDS = tuple(dict.fromkeys(
+    x.strip() for x in (env("PEAKCUT_OBS_OWNER_IDS", "") or "").replace(";", ",").split(",")
+    if re.fullmatch(r"[A-Za-z0-9_-]{3,80}", x.strip() or "")
+))
+OBS_SETTLE = max(60, int(env("PEAKCUT_OBS_SETTLE") or "300"))      # a recording must rest this long before it is read
+OBS_TEST_MAX = max(60, int(env("PEAKCUT_OBS_TEST_MAX") or "600"))   # short tests: up to ten minutes
+OBS_LIST_MAX = max(50, int(env("PEAKCUT_OBS_LIST_MAX") or "2000"))  # entries looked at in one listing
+OBS_PROBE_BUDGET = max(1, int(env("PEAKCUT_OBS_PROBE_BUDGET") or "4"))  # uncached ffprobe checks per listing
+OBS_LANG = (env("PEAKCUT_OBS_LANG", "id") or "id").strip().lower() # language spoken on the mic track
+OBS_CPU_THREADS = max(1, min(2, int(env("PEAKCUT_OBS_CPU_THREADS") or "2")))   # the 2-CPU policy for ffmpeg
+OBS_MIN_FREE_GB = max(0.5, float(env("PEAKCUT_OBS_MIN_FREE_GB") or "3"))       # never start without this much room
+OBS_GAME_AI = env("PEAKCUT_OBS_GAME_AI", "0") == "1"    # consent to send a few previewed frames to the AI
+OBS_UPLOADS = env("PEAKCUT_OBS_UPLOADS", "0") == "1"    # a second, separate opt-in (per-action confirmation is still required)
+OBS_YT_CHANNEL = env("PEAKCUT_OBS_YT_CHANNEL", "").strip()   # the one immutable YouTube channel id uploads may go to
+OBS_UPLOAD_MODE = (env("PEAKCUT_OBS_UPLOAD_MODE", "disabled") or "disabled").strip().lower()  # disabled is the default
+
+
 def user_dir(uid: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_]{6,40}", uid or ""):
         raise ValueError("bad user id")
